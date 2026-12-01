@@ -6,20 +6,24 @@ lidlarning hozirgi natijasi) va vaucherga yuborilganlar. Meta kunlari — kalend
 Ko'rinadi: /reklama, kundalik (20:00), kunlik tavsiya («ads» bo'limi), AI suhbati (ads_stats), lid oqimi
 ogohlantirishi. Rahbarlar guruhidagi hisobotga chiqmaydi.
 Ogohlantirish (30 daqiqada bir tekshiradi, Schedule.ads_alerts): kabinet faol emas, xarajat chegarasining 90% i
-ishlatildi, reklama / ad set / kampaniya rad etildi yoki muammoli — har muammo bir marta (bot_config)."""
+ishlatildi, reklama / ad set / kampaniya rad etildi yoki muammoli — har muammo bir marta (bot_config).
+v1.20 — kesimlar (yosh, jins, hudud, platforma, joylashuv, qurilma, soat): /reklama dagi «Kimga arzon» bloki,
+/reklama kesim [kunlar], kunlik tavsiya (segments_7d / segments_30d), ads_stats(breakdown=…). Faqat Meta ma'lumoti —
+guruhga tushgan lid va asosiy natija kesimga bo'linmaydi."""
 from __future__ import annotations
 
 import asyncio
 import html
 import json
 import logging
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from time import monotonic
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from .. import meta_ads
-from ..meta_ads import (LEVEL_LABELS, LEVELS, NO_CENTS, PROBLEM_STATUSES, AdAccount, AdObject, InsightRow,
-                        MetaAdsClient, MetaAdsError, cents_of)
+from ..meta_ads import (BREAKDOWN_LABELS, BREAKDOWNS, LEVEL_LABELS, LEVELS, NO_CENTS, PROBLEM_STATUSES, AdAccount,
+                        AdObject, InsightRow, MetaAdsClient, MetaAdsError, cents_of, hour_of)
 from . import insights, vouchers
 from .assistant import Window, resolve_window
 from .stats import report_days
@@ -45,6 +49,20 @@ NOTE = ("Meta ma'lumoti — kalendar kunlar (reklama kabineti vaqti bilan). meta
         "to'ldirilgani); our_leads — lidlar guruhiga tushgan arizalar; main_result — ulardan asosiy natijaga (masalan, "
         "«keladi») aylangani (davrda tushgan lidlarning hozirgi natijasi); vouchers — vaucherga yuborilganlar. "
         "cost_per_* — sarf / shu son.")
+# v1.20: kesimlar
+SEGMENT_KINDS = tuple(BREAKDOWNS)  # age, gender, region, platform, placement, device, hour
+COMPACT_KINDS = ("age", "gender", "placement", "region", "hour")  # /reklama qisqa bloki
+ADVICE_30D_KINDS = ("age", "gender", "region", "placement", "hour")
+SEGMENT_WORDS = frozenset({"kesim", "kesimlar", "kesimi", "auditoriya", "breakdown", "segments"})
+MIN_LEADS = 3  # kesimdan xulosa uchun kamida shuncha Meta lidi
+SEGMENTS_SHOWN = 4  # /reklama blokida har kesimdan
+SEGMENT_TOP, REGION_TOP = 10, 12  # tavsiya va /reklama kesim da
+SEGMENT_DAYS, SEGMENT_MAX_DAYS = 7, 90
+SEGMENT_NOTE = ("Kesimlar (Ads Manager «Разбивка»): yosh, jins, hudud, platforma, joylashuv, qurilma, soat (kabinet "
+                "vaqti). Faqat Meta ma'lumoti — sarf, ko'rsatish, klik va Meta lidlari; guruhga tushgan lid va asosiy "
+                "natija kesimga bo'linmaydi (ular uchun leads / month dagi kurs, tuman, yosh, soat kesimlari). "
+                "spend_share_pct — shu kesimdagi sarf ulushi. Meta lidi 3 tadan kam kesimdan xulosa qilma. "
+                "Qiymatlar — Meta taxmini.")
 
 
 def esc(text: str) -> str:
@@ -71,6 +89,8 @@ def _row(r: InsightRow) -> dict:
                             "clicks": r.clicks, "meta_leads": r.leads}
     if r.day:
         data["date"] = r.day
+    if r.segment:
+        data["segment"] = r.segment
     if r.level in ("adset", "ad") and r.campaign:
         data["campaign"] = r.campaign
     if r.level == "ad" and r.adset:
@@ -92,6 +112,58 @@ def _object(obj: AdObject) -> dict:
     if obj.lifetime_budget is not None:
         data["lifetime_budget"] = round(obj.lifetime_budget, 2)
     return data
+
+
+def hour_blocks(rows: list[InsightRow]) -> list[InsightRow]:
+    """Soat kesimi → 3 soatlik bloklar («09–12»): bir soatdagi lid kam, blokda xulosa ishonchliroq."""
+    result = []
+    for r in rows:
+        hour = hour_of(r.segment)
+        start = hour // 3 * 3 if hour is not None else None
+        result.append(replace(r, segment=f"{start:02d}–{start + 3:02d}" if start is not None else r.segment))
+    return result
+
+
+def segments(rows: list[InsightRow], *, by_time: bool = False, detailed: bool = True) -> list[dict]:
+    """Bir kesim qiymati bo'yicha jamlash: sarf, ulush, Meta lidlari, lid narxi, CTR (sarf yoki vaqt tartibida)."""
+    groups: dict[str, list[float]] = {}  # qiymat → [sarf, ko'rsatish, klik, lid]
+    for r in rows:
+        group = groups.setdefault(r.segment or "noma'lum", [0.0, 0.0, 0.0, 0.0])
+        for n, value in enumerate((r.spend, r.impressions, r.clicks, r.leads)):
+            group[n] += value
+    total = sum(g[0] for g in groups.values())
+    if by_time:
+        order = sorted(groups, key=lambda k: (hour_of(k) is None, hour_of(k) or 0, k))
+    else:
+        order = sorted(groups, key=lambda k: -groups[k][0])
+    result = []
+    for name in order:
+        spend, impressions, clicks, leads = groups[name]
+        if not spend and not leads:
+            continue
+        item: dict[str, Any] = {"segment": name, "spend": round(spend, 2), "meta_leads": int(leads)}
+        if total:
+            item["spend_share_pct"] = round(spend * 100 / total, 1)
+        if leads:
+            item["cost_per_meta_lead"] = round(spend / leads, 2)
+        if impressions:
+            item["ctr_pct"] = round(clicks * 100 / impressions, 2)
+            if detailed:
+                item["cpm"] = round(spend * 1000 / impressions, 2)
+        if detailed:
+            item.update(impressions=int(impressions), clicks=int(clicks))
+        result.append(item)
+    return result
+
+
+def cheapest(items: list[dict]) -> tuple[dict | None, dict | None]:
+    """Kamida MIN_LEADS lidli kesimlardan eng arzon va eng qimmat lid (kamida ikkitasi bo'lsa)."""
+    solid = [i for i in items if i["meta_leads"] >= MIN_LEADS]
+    if len(solid) < 2:
+        return None, None
+    best = min(solid, key=lambda i: i["cost_per_meta_lead"])
+    worst = max(solid, key=lambda i: i["cost_per_meta_lead"])
+    return best, (worst if worst is not best else None)
 
 
 class AdsService:
@@ -132,10 +204,32 @@ class AdsService:
         client = self._client()
         return await self._cached(("account",), client.account, fresh=fresh)
 
-    async def insights(self, level: str, since: date, until: date, *, by_day: bool = False) -> list[InsightRow]:
+    async def insights(self, level: str, since: date, until: date, *, by_day: bool = False,
+                       breakdown: str | None = None) -> list[InsightRow]:
         client = self._client()
-        return await self._cached(("insights", level, since, until, by_day),
-                                  lambda: client.insights(level, since, until, by_day=by_day))
+        if breakdown is None:
+            return await self._cached(("insights", level, since, until, by_day),
+                                      lambda: client.insights(level, since, until, by_day=by_day))
+        return await self._cached(("insights", level, since, until, by_day, breakdown),
+                                  lambda: client.insights(level, since, until, by_day=by_day, breakdown=breakdown))
+
+    async def segment_rows(self, kinds: tuple[str, ...], first: date, last: date
+                           ) -> tuple[dict[str, list[InsightRow]], str | None]:
+        """Kabinet bo'yicha bir nechta kesim (parallel); olinmagan kesim tashlab ketiladi. (kesimlar, xato — hammasi
+        olinmasa)."""
+        found = await asyncio.gather(*(self.insights("account", first, last, breakdown=kind) for kind in kinds),
+                                     return_exceptions=True)
+        result: dict[str, list[InsightRow]] = {}
+        error: str | None = None
+        for kind, rows in zip(kinds, found):
+            if isinstance(rows, MetaAdsError):
+                log.warning("Meta kesimi (%s) olinmadi: %s", kind, rows)
+                error = str(rows)
+            elif isinstance(rows, BaseException):
+                raise rows
+            else:
+                result[kind] = rows
+        return result, (error if not result else None)
 
     async def problems(self, *, fresh: bool = False) -> list[AdObject]:
         """Rad etilgan / muammoli kampaniya, ad set va reklamalar."""
@@ -241,6 +335,98 @@ class AdsService:
             lines.append(f"… va yana {len(problems) - PROBLEMS_SHOWN} ta")
         return lines
 
+    @staticmethod
+    def _cost(item: dict, currency: str) -> str:
+        value = item.get("cost_per_meta_lead")
+        return money(value, currency) if value is not None else "lid yo'q"
+
+    def _compact_line(self, kind: str, rows: list[InsightRow], currency: str) -> str | None:
+        """/reklama: bitta kesim — sarf bo'yicha birinchi qiymatlar (lid narxi, sarf ulushi), eng arzoni qalin."""
+        items = segments(hour_blocks(rows) if kind == "hour" else rows, detailed=False)
+        if not items:
+            return None
+        best, worst = cheapest(items)
+        label = BREAKDOWN_LABELS[kind].capitalize()
+        if kind == "hour":
+            if best is None:
+                return None
+            line = f"• {label}: arzon <b>{esc(best['segment'])} {self._cost(best, currency)}</b>"
+            return line + (f" · qimmat {esc(worst['segment'])} {self._cost(worst, currency)}" if worst else "")
+        shown = items[:SEGMENTS_SHOWN]
+        if best is not None and best not in shown:
+            shown = shown[:-1] + [best]
+        parts = []
+        for item in shown:
+            text = f"{esc(item['segment'])} {self._cost(item, currency)} ({item.get('spend_share_pct', 0):.0f}%)"
+            parts.append(f"<b>{text}</b>" if item is best else text)
+        return f"• {label}: " + " · ".join(parts)
+
+    async def segment_lines(self, first: date, last: date, currency: str) -> list[str]:
+        """/reklama dagi «Kimga arzon» bloki (Meta lid narxi bo'yicha)."""
+        found, error = await self.segment_rows(COMPACT_KINDS, first, last)
+        if error:
+            return [f"👥 Kesimlar: ⚠️ {esc(error)}"]
+        lines = [line for kind in COMPACT_KINDS if kind in found
+                 for line in [self._compact_line(kind, found[kind], currency)] if line]
+        if not lines:
+            return []
+        days = (last - first).days + 1
+        return [f"👥 <b>Kimga arzon ({days} kun, Meta lid narxi)</b>"] + lines + [
+            f"<i>Qavsda — sarf ulushi; qalin — eng arzoni (kamida {MIN_LEADS} lid). Batafsil: /reklama kesim</i>"]
+
+    async def segments_text(self, days: int, now: datetime) -> str:
+        """/reklama kesim [kunlar]: har kesim bo'yicha sarf, ulush, Meta lidlari va narxi, CTR."""
+        if not self.connected:
+            problem = self.ctx.settings.meta_problem
+            return ("👥 <b>Reklama kesimlari</b>\n\nMeta Ads ulanmagan" + (f" — {esc(problem)}" if problem else "") +
+                    ". Ulash: README → «Reklama nazorati».")
+        days = max(1, min(days, SEGMENT_MAX_DAYS))
+        last = now.date()
+        first = last - timedelta(days=days - 1)
+        lines = [f"👥 <b>Reklama kesimlari — {days} kun</b> ({first:%d.%m}–{last:%d.%m.%Y}, kalendar kunlar)"]
+        try:
+            account = await self.account()
+            cur = account.currency
+            rows = await self.insights("account", first, last)
+            spend, leads = sum(r.spend for r in rows), sum(r.leads for r in rows)
+            total = f"«{esc(account.name)}» · jami {money(spend, cur)} · {leads} Meta lid"
+            lines.append(total + (f" ({money(spend / leads, cur)})" if leads else ""))
+            found, error = await self.segment_rows(SEGMENT_KINDS, first, last)
+            if error:
+                lines.append(f"⚠️ {esc(error)}")
+            for kind in SEGMENT_KINDS:
+                if kind not in found:
+                    continue
+                hourly = kind == "hour"
+                items = segments(hour_blocks(found[kind]) if hourly else found[kind], by_time=hourly, detailed=False)
+                if not items:
+                    continue
+                best, worst = cheapest(items)
+                head = f"<b>{BREAKDOWN_LABELS[kind].capitalize()}</b>"
+                if hourly:
+                    head += " (kabinet vaqti, 3 soatlik)"
+                limit = REGION_TOP if kind == "region" else len(items) if hourly else SEGMENT_TOP
+                lines += ["", head]
+                for item in items[:limit]:
+                    mark = " ✅" if item is best else " 🔻" if item is worst else ""
+                    line = (f"• {esc(item['segment'])} — {money(item['spend'], cur)} "
+                            f"({item.get('spend_share_pct', 0):.0f}%) · {item['meta_leads']} lid · "
+                            f"{self._cost(item, cur)}")
+                    if item.get("ctr_pct") is not None:
+                        line += f" · CTR {item['ctr_pct']:.1f}%"
+                    lines.append(line + mark)
+                if len(items) > limit:
+                    lines.append(f"… va yana {len(items) - limit} ta")
+            lines += ["", f"<i>✅ — eng arzon, 🔻 — eng qimmat lid (kamida {MIN_LEADS} lidli kesimlar orasida). "
+                          "Faqat Meta ma'lumoti: guruhga tushgan lid va «keladi» kesimga bo'linmaydi; qiymatlar — "
+                          "Meta taxmini. Boshqa davr: /reklama kesim 30</i>"]
+            note = self._tz_note(account)
+            if note:
+                lines.append(f"<i>{esc(note)}</i>")
+        except MetaAdsError as exc:
+            lines.append(f"⚠️ {esc(str(exc))}")
+        return "\n".join(lines)
+
     async def overview_text(self, now: datetime) -> str:
         """/reklama: lid oqimi holati va Meta Ads xulosasi."""
         lines = ["📣 <b>Reklama nazorati</b>", "", esc(await self.reports.watch.status(now)), ""]
@@ -278,6 +464,9 @@ class AdsService:
                     if r.cpl is not None:
                         item += f" ({money(r.cpl, cur)})"
                     lines.append(item)
+            block = await self.segment_lines(today - timedelta(days=6), today, cur)
+            if block:
+                lines += [""] + block
             problems = self._problem_lines(await self.problems())
             if problems:
                 lines += [""] + problems
@@ -358,6 +547,13 @@ class AdsService:
         return data
 
     # ------------------------------------------------------------------ kunlik tavsiya va AI suhbati
+    @staticmethod
+    def _segment_digest(kind: str, rows: list[InsightRow]) -> list[dict]:
+        """Tavsiya uchun bitta kesim: soat — 24 soat vaqt tartibida, hudud — 12 ta, qolganlari — 10 ta (sarf bo'yicha)."""
+        if kind == "hour":
+            return segments(rows, by_time=True, detailed=False)
+        return segments(rows, detailed=False)[:REGION_TOP if kind == "region" else SEGMENT_TOP]
+
     async def digest(self, day: date, now: datetime) -> dict | None:
         """Kunlik tavsiya uchun reklama ma'lumoti (Meta ulanmagan bo'lsa — None)."""
         if not self.connected:
@@ -393,6 +589,13 @@ class AdsService:
             share = account.cap_share
             if share is not None:
                 result["account"]["spend_cap_used"] = f"{share:.0%}"
+            for key, kinds, first in (("segments_7d", SEGMENT_KINDS, first7), ("segments_30d", ADVICE_30D_KINDS, first30)):
+                found, error = await self.segment_rows(kinds, first, day)
+                if error:
+                    result[key] = {"unavailable": error}
+                    continue
+                result[key] = {kind: self._segment_digest(kind, found[kind]) for kind in kinds if kind in found}
+            result["segments_note"] = SEGMENT_NOTE
             return result
         except MetaAdsError as exc:
             return {"unavailable": str(exc)}
@@ -404,24 +607,35 @@ class AdsService:
         level = str(args.get("level") or "campaign")
         if level not in LEVELS:
             raise MetaAdsError(f"level: {', '.join(LEVELS)} dan biri")
+        breakdown = str(args.get("breakdown") or "").strip().lower() or None
+        if breakdown is not None and breakdown not in BREAKDOWNS:
+            raise MetaAdsError(f"breakdown: {', '.join(BREAKDOWNS)} dan biri")
         window = resolve_window({**args, "calendar": True}, now, await self.reports.schedule())
         first = window.first or now.date()
         last = min(window.last or first, now.date())
+        default_limit = 24 if breakdown == "hour" else 20
         try:
-            limit = max(1, min(int(args.get("limit") or 20), 100))
+            limit = max(1, min(int(args.get("limit") or default_limit), 100))
         except (TypeError, ValueError):
-            limit = 20
+            limit = default_limit
         account = await self.account()
-        rows = sorted(await self.insights(level, first, last, by_day=bool(args.get("by_day"))),
-                      key=lambda r: (r.day or "", -r.spend))  # nusxa: keshdagi ro'yxat o'zgarmasin
+        by_day = bool(args.get("by_day"))
+        found = await self.insights(level, first, last, by_day=by_day, breakdown=breakdown)
+        if breakdown and level == "account" and not by_day:  # kesim qiymatlari: ulush va narx bilan
+            rows = segments(found, by_time=breakdown == "hour")
+        else:  # nusxa: keshdagi ro'yxat o'zgarmasin
+            rows = [_row(r) for r in sorted(found, key=lambda r: (r.day or "", -r.spend))]
         result: dict[str, Any] = {
             "period": window.as_dict(now), "level": level,
             "account": {"name": account.name, "currency": account.currency, "status": account.status_label},
             "totals": await self.summary(first, last, now),
-            "rows": [_row(r) for r in rows[:limit]],
+            "rows": rows[:limit],
             "problems": [_object(obj) for obj in await self.problems()],
             "note": NOTE,
         }
+        if breakdown:
+            result["breakdown"] = BREAKDOWN_LABELS[breakdown]
+            result["segments_note"] = SEGMENT_NOTE
         if len(rows) > limit:
             result["more_rows"] = len(rows) - limit
         note = self._tz_note(account)

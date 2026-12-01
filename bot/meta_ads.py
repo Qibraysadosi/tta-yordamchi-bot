@@ -1,4 +1,5 @@
-"""Meta Ads (Marketing API) — faqat o'qish (v1.16): reklama kabineti holati, sarf va natijalar, muammoli reklamalar.
+"""Meta Ads (Marketing API) — faqat o'qish (v1.16): reklama kabineti holati, sarf va natijalar, muammoli reklamalar;
+v1.20: kesimlar (insights(breakdown=…)) — yosh, jins, hudud, platforma, joylashuv, qurilma, soat.
 
 Sozlamalar faqat .env da: META_ACCESS_TOKEN (System User token, ads_read ruxsati bilan), META_AD_ACCOUNT_ID
 (act_… yoki faqat raqami), ixtiyoriy META_APP_SECRET (ilovada «Require App Secret» yoqilgan bo'lsa — appsecret_proof)
@@ -41,6 +42,37 @@ STATUS_LABELS = {"ACTIVE": "faol", "PAUSED": "to'xtatilgan", "DISAPPROVED": "rad
                  "ADSET_PAUSED": "ad set to'xtatilgan", "PREAPPROVED": "oldindan tasdiqlangan", "ARCHIVED": "arxivda",
                  "DELETED": "o'chirilgan"}
 LEVEL_LABELS = {"account": "kabinet", "campaign": "kampaniya", "adset": "ad set", "ad": "reklama"}
+# v1.20: kesimlar — Ads Manager'dagi «Разбивка» (Meta `breakdowns`). Soat — kabinet vaqti bilan; soat kesimida
+# reach va frequency yo'q (Meta 0 qaytaradi). Kesim qiymatlari Meta'ning taxmini (estimated).
+BREAKDOWNS = {
+    "age": "age", "gender": "gender", "region": "region", "platform": "publisher_platform",
+    "placement": "publisher_platform,platform_position", "device": "impression_device",
+    "hour": "hourly_stats_aggregated_by_advertiser_time_zone",
+}
+BREAKDOWN_LABELS = {"age": "yosh", "gender": "jins", "region": "hudud", "platform": "platforma",
+                    "placement": "joylashuv", "device": "qurilma", "hour": "soat"}
+GENDERS = {"female": "ayol", "male": "erkak", "unknown": "noma'lum"}
+PLATFORMS = {"facebook": "Facebook", "instagram": "Instagram", "messenger": "Messenger",
+             "audience_network": "Audience Network", "threads": "Threads", "whatsapp": "WhatsApp"}
+POSITIONS = {
+    "feed": "lenta", "story": "Stories", "facebook_stories": "Stories", "instagram_stories": "Stories",
+    "reels": "Reels", "instagram_reels": "Reels", "facebook_reels": "Reels", "facebook_reels_overlay": "Reels ustida",
+    "instagram_explore": "Explore", "instagram_explore_grid_home": "Explore", "instagram_profile_feed": "profil",
+    "facebook_profile_feed": "profil", "instagram_search": "qidiruv", "search": "qidiruv",
+    "marketplace": "Marketplace", "video_feeds": "video lenta", "instream_video": "video ichida",
+    "right_hand_column": "o'ng ustun", "messenger_inbox": "xabarlar", "an_classic": "ilovalar",
+    "rewarded_video": "mukofotli video", "notification": "bildirishnoma", "threads_feed": "lenta",
+}
+DEVICES = {"iphone": "iPhone", "ipad": "iPad", "ipod": "iPod", "android_smartphone": "Android telefon",
+           "android_tablet": "Android planshet", "desktop": "kompyuter", "other": "boshqa"}
+REGION_NAMES = {
+    "tashkent": "Toshkent", "toshkent": "Toshkent", "samarkand": "Samarqand", "samarqand": "Samarqand",
+    "bukhara": "Buxoro", "buxoro": "Buxoro", "fergana": "Farg'ona", "ferghana": "Farg'ona", "andijan": "Andijon",
+    "andijon": "Andijon", "namangan": "Namangan", "kashkadarya": "Qashqadaryo", "qashqadaryo": "Qashqadaryo",
+    "surkhandarya": "Surxondaryo", "surxondaryo": "Surxondaryo", "khorezm": "Xorazm", "xorazm": "Xorazm",
+    "navoi": "Navoiy", "navoiy": "Navoiy", "jizzakh": "Jizzax", "jizzax": "Jizzax", "syrdarya": "Sirdaryo",
+    "sirdaryo": "Sirdaryo", "karakalpakstan": "Qoraqalpog'iston",
+}
 # Byudjetlar API'da kichik birlikda (sent); bu valyutalarda kichik birlik yo'q
 NO_CENTS = frozenset({"CLP", "COP", "CRC", "HUF", "IDR", "ISK", "JPY", "KRW", "PYG", "TWD", "VND"})
 
@@ -94,6 +126,7 @@ class InsightRow:
     clicks: int
     leads: int
     frequency: float
+    segment: str = ""  # v1.20: kesim qiymati (masalan, «25-34», «ayol», «Instagram Reels», «09:00–10:00»)
 
     @property
     def ctr(self) -> float | None:  # foiz
@@ -130,7 +163,8 @@ class AdObject:
 class MetaAdsClient(Protocol):
     async def account(self) -> AdAccount: ...
 
-    async def insights(self, level: str, since: date, until: date, *, by_day: bool = False) -> list[InsightRow]: ...
+    async def insights(self, level: str, since: date, until: date, *, by_day: bool = False,
+                       breakdown: str | None = None) -> list[InsightRow]: ...
 
     async def objects(self, level: str, statuses: tuple[str, ...], *, cents: int = 100) -> list[AdObject]: ...
 
@@ -156,7 +190,55 @@ def cents_of(currency: str) -> int:
     return 1 if currency.upper() in NO_CENTS else 100
 
 
-def _insight(level: str, row: dict) -> InsightRow:
+def region_label(name: str) -> str:
+    """«Samarqand Region» → «Samarqand viloyati», «Tashkent» → «Toshkent shahri»; notanish nom — o'zgarmaydi."""
+    text = " ".join(name.split())
+    if text.lower() in ("tashkent", "tashkent city", "toshkent", "toshkent shahri"):
+        return "Toshkent shahri"
+    for tail in (" Region", " Province", " Viloyati", " region", " province"):
+        if text.endswith(tail):
+            text = text[: -len(tail)] + " viloyati"
+            break
+    first, _, rest = text.partition(" ")
+    mapped = REGION_NAMES.get(first.lower())
+    return f"{mapped} {rest}".strip() if mapped else text
+
+
+def hour_of(segment: str) -> int | None:
+    """«09:00–10:00» → 9 (soat kesimi qiymatidan)."""
+    try:
+        return int(segment[:2])
+    except ValueError:
+        return None
+
+
+def segment_label(kind: str, row: dict) -> str:
+    """Meta kesim qatoridan o'zbekcha qiymat."""
+    if kind == "age":
+        value = str(row.get("age") or "")
+        return "noma'lum" if value.lower() in ("", "unknown") else value
+    if kind == "gender":
+        value = str(row.get("gender") or "unknown").lower()
+        return GENDERS.get(value, value)
+    if kind == "region":
+        return region_label(str(row.get("region") or "")) or "noma'lum"
+    if kind in ("platform", "placement"):
+        platform = str(row.get("publisher_platform") or "")
+        label = PLATFORMS.get(platform, platform.replace("_", " ").title() or "noma'lum")
+        if kind == "placement":
+            position = str(row.get("platform_position") or "")
+            label += " " + POSITIONS.get(position, position.replace("_", " ") or "boshqa")
+        return label
+    if kind == "device":
+        device = str(row.get("impression_device") or "")
+        return DEVICES.get(device, device.replace("_", " ") or "noma'lum")
+    if kind == "hour":
+        hour = hour_of(str(row.get(BREAKDOWNS["hour"]) or ""))
+        return f"{hour:02d}:00–{(hour + 1) % 24:02d}:00" if hour is not None else "noma'lum"
+    return ""
+
+
+def _insight(level: str, row: dict, breakdown: str | None = None) -> InsightRow:
     ids = {"account": row.get("account_id"), "campaign": row.get("campaign_id"), "adset": row.get("adset_id"),
            "ad": row.get("ad_id")}
     names = {"account": row.get("account_name"), "campaign": row.get("campaign_name"), "adset": row.get("adset_name"),
@@ -167,6 +249,7 @@ def _insight(level: str, row: dict) -> InsightRow:
         day=row.get("date_start") if row.get("date_start") == row.get("date_stop") else None,
         spend=_num(row.get("spend")), impressions=_int(row.get("impressions")), reach=_int(row.get("reach")),
         clicks=_int(row.get("clicks")), leads=lead_count(row.get("actions")), frequency=_num(row.get("frequency")),
+        segment=segment_label(breakdown, row) if breakdown else "",
     )
 
 
@@ -276,18 +359,26 @@ class GraphMetaAds:
             amount_spent=_num(data.get("amount_spent")), spend_cap=_num(data.get("spend_cap")),
         )
 
-    async def insights(self, level: str, since: date, until: date, *, by_day: bool = False) -> list[InsightRow]:
+    async def insights(self, level: str, since: date, until: date, *, by_day: bool = False,
+                       breakdown: str | None = None) -> list[InsightRow]:
         if level not in LEVELS:
             raise ValueError(level)
+        if breakdown is not None and breakdown not in BREAKDOWNS:
+            raise ValueError(breakdown)
         names = {"account": "account_id,account_name", "campaign": "campaign_id,campaign_name",
                  "adset": "adset_id,adset_name,campaign_name", "ad": "ad_id,ad_name,adset_name,campaign_name"}[level]
+        # soat kesimida reach / frequency yo'q (Meta 0 qaytaradi) — so'ralmaydi
+        metrics = "spend,impressions,clicks,actions" if breakdown == "hour" else \
+            "spend,impressions,reach,frequency,clicks,actions"
         params: dict[str, Any] = {
-            "level": level, "fields": f"{names},spend,impressions,reach,frequency,clicks,actions",
+            "level": level, "fields": f"{names},{metrics}",
             "time_range": {"since": since.isoformat(), "until": until.isoformat()}, "limit": PAGE_LIMIT,
         }
         if by_day:
             params["time_increment"] = 1
-        return [_insight(level, row) for row in await self._all(f"{self.account_id}/insights", params)]
+        if breakdown:
+            params["breakdowns"] = BREAKDOWNS[breakdown]
+        return [_insight(level, row, breakdown) for row in await self._all(f"{self.account_id}/insights", params)]
 
     async def objects(self, level: str, statuses: tuple[str, ...], *, cents: int = 100) -> list[AdObject]:
         edge = {"campaign": "campaigns", "adset": "adsets", "ad": "ads"}[level]

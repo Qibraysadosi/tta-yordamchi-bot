@@ -1,6 +1,6 @@
-📌 v1.19.0 — «Eslab qol»: ish qoidalari hamma AI'ga
-• Botga «eslab qol: …» yoki «yodda tut: …» deb yozing — qoida saqlanadi va «🗑 O'chirish» tugmasi bilan ko'rsatiladi
-• Qoida botdagi hamma AI'ga boradi: suhbat, rahbar savollari, vaucher o'qish, kunlik tavsiya, izohlar tahlili, tarjima
-• Faqat siz qo'sha olasiz (shaxsiy chatda); guruh xabarlari, rahbarlar va a'zolar qo'sha olmaydi
-• /qoidalar va Mini App → Admin panel → «Ish qoidalari»: ro'yxat va o'chirish; jami 3000 belgigacha
-• Tuzatildi: effort max'da javob bo'sh qolib «✂️ … davom et» chiqardi — endi chegara kattaroq, kerak bo'lsa bot kamroq fikrlash bilan qayta yozadi
+👥 v1.20.0 — Reklama kesimlari: kimga reklama arzon
+• /reklama — yangi blok «Kimga arzon (7 kun)»: yosh, jins, joylashuv (Reels, Stories, lenta), hudud va soat bo'yicha Meta lid narxi va sarf ulushi; eng arzoni qalin
+• /reklama kesim — batafsil: platforma va qurilma bilan, soat — 3 soatlik bloklar; /reklama kesim 30 — 30 kun
+• Kunlik tavsiya 7 va 30 kunlik kesimlarni ko'radi: qaysi yosh, hudud, joylashuv yoki soatni kuchaytirish va qaysini chiqarishni aytadi
+• AI'dan so'rang: «qaysi yoshda lid arzon?», «Reels yaxshimi yoki Stories?»
+• Kesimlar faqat Meta ma'lumoti (guruhga tushgan lid va «keladi» kesimga bo'linmaydi); 3 tadan kam lidli kesimdan xulosa qilinmaydi

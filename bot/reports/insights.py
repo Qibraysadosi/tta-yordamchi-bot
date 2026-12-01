@@ -171,12 +171,20 @@ def owner_specs(period_props: dict) -> list[dict]:
                 "lid narxi — kabinet, kampaniya, ad set yoki reklama bo'yicha; bizning natija bilan birga: lidlar "
                 "guruhiga tushgan lidlar, asosiy natija (masalan, 👍 keladi) va vaucherga yuborilganlar va har birining "
                 "narxi; rad etilgan yoki muammoli reklamalar. Davr — kalendar kunlar (standart: bugun). Meta ulanmagan "
-                "bo'lsa — xato matnida qanday ulash yozilgan."
+                "bo'lsa — xato matnida qanday ulash yozilgan. v1.20: breakdown — kesim (yosh, jins, hudud, platforma, "
+                "joylashuv, qurilma, soat): «qaysi yoshda / hududda / Reels'da lid arzon?» — level=account bilan har "
+                "qiymat bo'yicha sarf, ulush, Meta lidlari va lid narxi. Kesim faqat Meta ma'lumoti — guruhga tushgan "
+                "lid va asosiy natija kesimga bo'linmaydi."
             ),
             "input_schema": {"type": "object", "properties": {
                 **no_calendar,
                 "level": {"type": "string", "enum": ["account", "campaign", "adset", "ad"],
-                          "description": "Qaysi daraja (standart: campaign — kampaniyalar)"},
+                          "description": "Qaysi daraja (standart: campaign — kampaniyalar; kesim uchun odatda account)"},
+                "breakdown": {"type": "string",
+                              "enum": ["age", "gender", "region", "platform", "placement", "device", "hour"],
+                              "description": "Kesim: age — yosh, gender — jins, region — hudud, platform — Instagram / "
+                                             "Facebook, placement — joylashuv (Reels, Stories, lenta), device — "
+                                             "qurilma, hour — soat (kabinet vaqti)"},
                 "by_day": {"type": "boolean", "description": "Har kun bo'yicha alohida qatorlar"},
                 "limit": {"type": "integer", "description": "Nechta qator (standart 20, ko'pi bilan 100)"},
             }},

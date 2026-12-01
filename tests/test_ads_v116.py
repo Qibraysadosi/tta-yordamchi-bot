@@ -46,6 +46,7 @@ class FakeMeta:
         self.objects_list = [AdObject("ad", "9", "Massaj video", "DISAPPROVED", campaign="Massaj",
                                       issue="Matnda taqiqlangan da'vo"),
                              AdObject("adset", "5", "Toshkent 25-45", "ACTIVE", campaign="Massaj", daily_budget=25.0)]
+        self.segments = {}  # v1.20: kesim → qatorlar (InsightRow.segment bilan)
         self.error = None
         self.calls = 0
 
@@ -55,10 +56,15 @@ class FakeMeta:
             raise self.error
         return self.account_data
 
-    async def insights(self, level, since, until, *, by_day=False):
+    async def insights(self, level, since, until, *, by_day=False, breakdown=None):
         self.calls += 1
         if self.error:
             raise self.error
+        if breakdown:
+            found = self.segments.get(breakdown, [])
+            if isinstance(found, Exception):
+                raise found
+            return list(found)
         if by_day:
             return [r for r in self.daily if since.isoformat() <= r.day <= until.isoformat()]
         return list(self.rows.get(level, []))

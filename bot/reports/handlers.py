@@ -26,7 +26,7 @@ from aiogram.types import (
     MessageReactionUpdated,
 )
 
-from . import certs, staff
+from . import ads, certs, staff
 from .advisor import INTERIM_REUSE, Advice, AdviceError
 from .archive import parse_key
 from .render import split_message
@@ -971,7 +971,7 @@ async def cb_advice(callback: CallbackQuery, bot: Bot, ctx) -> None:
 
 # ---------------------------------------------------------------------- v1.16: reklama nazorati
 async def cmd_ads(message: Message, command: CommandObject, bot: Bot, ctx) -> None:
-    """/reklama — lid oqimi va Meta Ads holati; «o'chir» / «yoq» — ogohlantirishlar."""
+    """/reklama — lid oqimi va Meta Ads holati; «o'chir» / «yoq» — ogohlantirishlar; «kesim [kunlar]» — kesimlar (v1.20)."""
     service = _service(ctx)
     if service is None:
         return
@@ -990,8 +990,14 @@ async def cmd_ads(message: Message, command: CommandObject, bot: Bot, ctx) -> No
         await message.answer("🔔 Ogohlantirishlar yoqildi: lid kelmay qolsa yoki Meta reklamasida muammo bo'lsa — "
                              "sizga darrov xabar keladi.")
         return
-    status = await message.answer("📣 Reklama ma'lumoti olinmoqda…") if service.ads.connected else None
-    text = await service.ads.overview_text(service.now())
+    words = arg.split()
+    if words and words[0] in ads.SEGMENT_WORDS:  # v1.20: /reklama kesim [kunlar]
+        days = next((int(w) for w in words[1:] if w.isdigit()), ads.SEGMENT_DAYS)
+        status = await message.answer("👥 Kesimlar olinmoqda…") if service.ads.connected else None
+        text = await service.ads.segments_text(days, service.now())
+    else:
+        status = await message.answer("📣 Reklama ma'lumoti olinmoqda…") if service.ads.connected else None
+        text = await service.ads.overview_text(service.now())
     parts = split_message(text)
     if status is not None:
         with contextlib.suppress(TelegramAPIError):

@@ -8,7 +8,8 @@ Qoidalar:
   kuni bo'yicha; bot o'chiq bo'lsa 4 soatgacha kechikib yuboradi. Bir hisobot kuniga bitta tavsiya (rp_advice);
   /tavsiya — saqlanganini ko'rsatadi yoki qayta tahlil qiladi; «/tavsiya bugun» — kun tugamasdan (oraliq).
 - Modelga telefon raqamlar, JSHSHIR va pasport yuborilmaydi (rahbar ko'rinishi — masked). Meta Ads ulangan bo'lsa
-  (v1.16, «ads» bo'limi) — reklama sarfi, lid / «keladi» / vaucher narxi, kampaniyalar; aks holda model faqat lidlar
+  (v1.16, «ads» bo'limi) — reklama sarfi, lid / «keladi» / vaucher narxi, kampaniyalar, v1.20 dan kesimlar (yosh, jins,
+  hudud, platforma, joylashuv, qurilma, soat); aks holda model faqat lidlar
   oqimidan xulosa qiladi.
 - Xarajat usage_log'da ADVICE_UID («💡 Kunlik tavsiya») bilan; kesh ishlatilmaydi (bir martalik so'rov).
 - Model ishlamasa (ruxsat yo'q, rad etdi) — botning asosiy modeli bilan; kredit tejamkor rejimga yetgan bo'lsa —
@@ -81,14 +82,14 @@ Ma'lumot bo'limlari:
 - chats — ulangan guruhlardagi shu kungi yozishmalar (rahbarlar, vazifalar, vaucher guruhlari va lidlar ostidagi izohlar).
 - vouchers, vouchers_month — vaucherga yuborilganlar: kim yubordi, holatlari; from_leads — ulardan qaysilari lidlar guruhidagi lid edi va lidga kim birinchi qo'ng'iroq qilgan (operatorning haqiqiy natijasi).
 - tasks — ochiq va yaqinda bajarilgan vazifalar.
-- ads — reklama (Meta Ads, ulangan bo'lsa): kabinet; so'nggi 14 kun — har kungi sarf, Meta lidlari, guruhga tushgan lidlar va asosiy natija; 7 va 30 kun jami (sarf, lidlar, asosiy natija, vaucher va har birining narxi); kampaniya, ad set va reklamalar (sarf, CTR, CPM, chastota, Meta lid narxi); faol byudjetlar; rad etilgan yoki muammoli reklamalar.
+- ads — reklama (Meta Ads, ulangan bo'lsa): kabinet; so'nggi 14 kun — har kungi sarf, Meta lidlari, guruhga tushgan lidlar va asosiy natija; 7 va 30 kun jami (sarf, lidlar, asosiy natija, vaucher va har birining narxi); kampaniya, ad set va reklamalar (sarf, CTR, CPM, chastota, Meta lid narxi); faol byudjetlar; rad etilgan yoki muammoli reklamalar; segments_7d / segments_30d — Meta kesimlari: yosh, jins, hudud, platforma, joylashuv (Reels, Stories, lenta), qurilma, soat — har qiymatning sarfi, sarf ulushi, Meta lidlari va lid narxi (segments_note ga qara).
 - staff, groups, schedule — xodimlar, guruhlar (bot adminmi) va ish tartibi.
 - previous_advice — oldingi kunlarda o'zing bergan tavsiyalar.
 Bo'lim yo'q bo'lsa — u bo'yicha ma'lumot yo'q; «unavailable» — sababi yozilgan.
 
 Qoidalar:
 1. Faqat berilgan ma'lumotga tayan, raqam o'ylab topma. Har tavsiyada asos bo'lgan raqamni ko'rsat.
-2. Reklama: ads bo'limi bo'lsa — tavsiyani raqamga bog'la: qaysi kampaniya, ad set yoki reklamaga byudjet qo'shish, qaysini kamaytirish yoki to'xtatish (nomi bilan, hozirgi byudjeti va natijasi bilan); kampaniya nomlarini kurslar bilan solishtir. Asosiy o'lchov — «keladi» va vaucher narxi, faqat Meta lid narxi emas: lid arzon, lekin asosiy natija kam bo'lsa — sifatsiz lid. Meta lidlari guruhga tushganlardan ancha ko'p bo'lsa — forma → Telegram ulanishini tekshirishni ayt. Chastota 3 dan oshib, CTR tushsa — kreativ charchagan, yangisi kerak. Rad etilgan reklama yoki kabinet muammosi — ⚠️ bo'limida birinchi. ads bo'lmasa — reklama xarajati senda yo'q, taxmin qilma: lidlar oqimi va natijasidan xulosa qil (qaysi kurs, hudud, yosh, kun va soatda lid ko'p yoki kam, qaysilari asosiy natijaga aylanyapti, odamlar nimani so'rayapti va nega rad etyapti).
+2. Reklama: ads bo'limi bo'lsa — tavsiyani raqamga bog'la: qaysi kampaniya, ad set yoki reklamaga byudjet qo'shish, qaysini kamaytirish yoki to'xtatish (nomi bilan, hozirgi byudjeti va natijasi bilan); kampaniya nomlarini kurslar bilan solishtir. Asosiy o'lchov — «keladi» va vaucher narxi, faqat Meta lid narxi emas: lid arzon, lekin asosiy natija kam bo'lsa — sifatsiz lid. Meta lidlari guruhga tushganlardan ancha ko'p bo'lsa — forma → Telegram ulanishini tekshirishni ayt. Chastota 3 dan oshib, CTR tushsa — kreativ charchagan, yangisi kerak. Kesimlar bo'lsa — auditoriya bo'yicha aniq ayt: qaysi yosh, jins, hudud, joylashuv yoki soatda Meta lidi arzon va sarf ulushi kam (kuchaytirish), qayerda qimmat va sarf ko'p (kamaytirish yoki chiqarish); 3 tadan kam lidli kesimdan xulosa qilma. Kesim faqat Meta lidi bo'yicha — sifatini leads / month dagi kurs, tuman, yosh va soat kesimlaridagi asosiy natija bilan solishtir. Rad etilgan reklama yoki kabinet muammosi — ⚠️ bo'limida birinchi. ads bo'lmasa — reklama xarajati senda yo'q, taxmin qilma: lidlar oqimi va natijasidan xulosa qil (qaysi kurs, hudud, yosh, kun va soatda lid ko'p yoki kam, qaysilari asosiy natijaga aylanyapti, odamlar nimani so'rayapti va nega rad etyapti).
 3. Kichik sonlardan katta xulosa chiqarma (3 ta liddan 2 tasi — hali trend emas). Ma'lumot kam bo'lsa, shuni ochiq ayt va nimani kuzatish kerakligini yoz.
 4. Eng muhim 3–6 ta tavsiya ber. Har biri: nima qilish kerak (aniq harakat), nega (raqam), kim qiladi. «Sifatni oshiring» kabi umumiy gap yozma.
 5. previous_advice'dagi gaplarni takrorlama. Oldingi tavsiya bo'yicha o'zgarish ko'rinsa, bir qatorda ayt («Kecha: … → bugun: …»); muhimi bajarilmagan bo'lsa, qisqa eslat.

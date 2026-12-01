@@ -46,6 +46,7 @@ from .modes import MODES
 from .reports.analysis import USAGE_NAME as REPORT_USAGE_NAME
 from .reports.analysis import USAGE_UID as REPORT_USAGE_UID
 from .reports.api import ReportAPI
+from .rules import RULES_LIMIT
 from .updater import UpdateError
 
 log = logging.getLogger(__name__)
@@ -206,6 +207,7 @@ class WebApp:
         add("POST", "/api/admin/backup", self.admin_backup)
         add("POST", "/api/admin/restore", self.admin_restore)
         add("POST", "/api/admin/github", self.admin_github)
+        add("DELETE", "/api/admin/rules/{rule_id}", self.admin_rule_delete)
         if self.reports is not None:
             self.reports.routes(add)
         add("GET", "/files/{file_id}/download", self.download)
@@ -675,7 +677,10 @@ class WebApp:
         versions = await asyncio.to_thread(ctx.updater.backup_versions) if ctx.updater else []
         all_cycle, _ = await ctx.db.spend_all(cycle_start)
         budget = ctx.settings.monthly_budget
+        active_rules = await ctx.rules.active() if ctx.rules is not None else []
         return _json({
+            "rules": {"items": [{"id": r.id, "text": r.text, "created_at": _when(r.created_at, self.tz)} for r in active_rules],
+                      "total": sum(len(r.text) for r in active_rules), "limit": RULES_LIMIT},
             "password_set": bool(await ctx.db.get_config(PASSWORD_KEY)),
             "members": members,
             "version": ctx.updater.version if ctx.updater else None,
@@ -695,6 +700,17 @@ class WebApp:
             "github_repo": ctx.github.repo if ctx.github is not None else None,
             "update_check": bool(ctx.github is not None and ctx.settings.update_check),
         })
+
+    async def admin_rule_delete(self, request: web.Request) -> web.Response:
+        """v1.19: egasi qoidasini o'chirish (Mini App → Admin panel → Ish qoidalari)."""
+        try:
+            rule_id = int(request.match_info["rule_id"])
+        except ValueError:
+            return _error("Qoida topilmadi", 404, "not_found")
+        removed = await self.ctx.rules.remove(rule_id, request[UID]) if self.ctx.rules is not None else None
+        if removed is None:
+            return _error("Qoida topilmadi yoki allaqachon o'chirilgan", 404, "not_found")
+        return _json({"ok": True})
 
     async def admin_password(self, request: web.Request) -> web.Response:
         body = await self._body(request)

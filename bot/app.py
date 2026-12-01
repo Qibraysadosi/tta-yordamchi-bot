@@ -27,6 +27,7 @@ from .github import GitHubClient
 from .handlers import COMMANDS, OWNER_COMMANDS, AccessMiddleware, AppContext, build_router
 from .models import label
 from .prompt import PromptLoader
+from .rules import RuleBook
 from .updater import UpdateManager
 
 UPDATE_CHECK_DEFAULT_TIME = "03:30"  # BACKUP_TIME o'chiq bo'lsa, GitHub tekshiruvi shu vaqtda
@@ -51,6 +52,9 @@ def build_dispatcher(ctx: AppContext) -> Dispatcher:
     dp.callback_query.outer_middleware(access)
     if ctx.reports is None:
         ctx.reports = reports.ReportService(ctx)
+    if ctx.rules is None:  # v1.19: egasi qoidalari — hamma AI chaqiruviga (ClaudeService._system)
+        ctx.rules = RuleBook(ctx.db)
+    ctx.claude.rules = ctx.rules
     # Hisobot routeri birinchi: guruh yangilanishlari va /hisobot, /guruhlar (asosiy routerdagi «noma'lum buyruq»dan oldin)
     dp.include_router(reports.build_router())
     dp.include_router(build_router())

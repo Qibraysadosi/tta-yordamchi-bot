@@ -41,7 +41,8 @@ def test_create_document_flow(tmp_path):
             await env.send_text("Hisobotni Word qilib ber")
             first, second = env.api.requests
             names = [t.get("name") for t in first["tools"]]
-            assert names == ["web_search", "create_document", "create_chart", "pdf_tool", "translate_document", "compare_documents"]
+            assert names == ["web_search", "create_document", "create_chart", "pdf_tool", "translate_document", "compare_documents",
+                         "remember_rule"]  # v1.19: egasiga — ish qoidalari
             assert "Vositalar (fayl bilan ishlash)" in first["system"]
             # ikkinchi so'rov: assistant(tool_use) + user(tool_result)
             assert second["messages"][0] == first["messages"][0]

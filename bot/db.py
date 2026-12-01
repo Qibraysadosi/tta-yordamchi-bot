@@ -322,6 +322,15 @@ CREATE TABLE IF NOT EXISTS rp_exports (
     summary   TEXT NOT NULL DEFAULT '{}',
     sent_to   TEXT NOT NULL DEFAULT '' -- avtomatik nusxa yetgan chatlar (vergul bilan): qayta yuborilmaydi
 );
+CREATE TABLE IF NOT EXISTS ai_rules (            -- v1.19: egasi belgilagan ish qoidalari (hamma AI promptiga, bot/rules.py)
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    text       TEXT    NOT NULL,
+    created_by INTEGER NOT NULL,                 -- qo'shgan (egasi)
+    created_at TEXT    NOT NULL,                 -- UTC
+    active     INTEGER NOT NULL DEFAULT 1,       -- 0 — o'chirilgan (tarixda qoladi)
+    deleted_by INTEGER,
+    deleted_at TEXT
+);
 """
 
 # Eski bazalarga qo'shiladigan ustunlar (jadval: ustun -> ta'rif)

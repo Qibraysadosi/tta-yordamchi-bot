@@ -1,7 +1,6 @@
-🔎 v1.18.0 — sertifikat.mehnat.uz bilan solishtirish
-• /solishtir → tizimdan yuklangan Excel'ni (yoki ro'yxat rasmini) yuborasiz — bot «qaysilari biziki?» savoliga javob beradi
-• Har odam vaucher guruhi va lidlar bilan JSHSHIR / F.I.Sh. bo'yicha solishtiriladi (telefonning o'zi yetmaydi)
-• Javobda: nechtasi biziki, kim yubordi, lidga kim qo'ng'iroq qilgan, tizimdagi holati; Excel'da har qator — Ha / Yo'q va izoh
-• Tizimdagi holat (tasdiqlandi, o'qiyapti, tugatdi, rad) bazaga yoziladi; kunlik hisobotda «🔄 tizimdan»
-• «Guruhda yozilgan, ro'yxatda yo'q» — Excel'da alohida varaq
-• Excel bot ichida o'qiladi — shaxsiy ma'lumot AI'ga ketmaydi; buyruq faqat sizga
+📌 v1.19.0 — «Eslab qol»: ish qoidalari hamma AI'ga
+• Botga «eslab qol: …» yoki «yodda tut: …» deb yozing — qoida saqlanadi va «🗑 O'chirish» tugmasi bilan ko'rsatiladi
+• Qoida botdagi hamma AI'ga boradi: suhbat, rahbar savollari, vaucher o'qish, kunlik tavsiya, izohlar tahlili, tarjima
+• Faqat siz qo'sha olasiz (shaxsiy chatda); guruh xabarlari, rahbarlar va a'zolar qo'sha olmaydi
+• /qoidalar va Mini App → Admin panel → «Ish qoidalari»: ro'yxat va o'chirish; jami 3000 belgigacha
+• Tuzatildi: effort max'da javob bo'sh qolib «✂️ … davom et» chiqardi — endi chegara kattaroq, kerak bo'lsa bot kamroq fikrlash bilan qayta yozadi

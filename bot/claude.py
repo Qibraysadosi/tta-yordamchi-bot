@@ -21,6 +21,9 @@ MAX_CONTINUATIONS = 4
 MAX_TOOL_ROUNDS = 6
 # Tasniflashda fikrlashni o'chirish mumkin bo'lgan modellar (boshqalarida `disabled` 400 qaytaradi)
 CLASSIFY_NO_THINKING = frozenset({"claude-haiku-5-5"})
+# Chuqur fikrlashda javob chegarasi (fikrlash ham max_tokens ga kiradi): effort max bilan model 32k ni o'ylashga
+# sarflab, javob yozmay qolardi. Hamma joriy modellarda chiqish chegarasi 128K — shundan oshmaydi.
+DEEP_MAX_TOKENS = {"high": 64000, "max": 96000}
 # Oqim ichidagi `event: error` (HTTP 200): xato turi bo'yicha mos HTTP holati
 STREAM_ERROR_STATUS = {
     "invalid_request_error": 400, "authentication_error": 401, "billing_error": 402,
@@ -178,6 +181,7 @@ class ClaudeService:
             timeout=anthropic.Timeout(900.0, connect=20.0),
         )
         self.max_tokens = max_tokens
+        self.rules: Any = None  # bot/rules.py: RuleBook — egasi qoidalari hamma chaqiruvga (v1.19, build_dispatcher)
         self.web_search_tool = web_search_tool
         self.web_search_max_uses = web_search_max_uses
         self.cache_ttl = cache_ttl
@@ -190,6 +194,20 @@ class ClaudeService:
             self.user_location["country"] = search_country
         if timezone:
             self.user_location["timezone"] = timezone
+
+    async def _system(self, system: str | None) -> str | None:
+        """Egasi belgilagan ish qoidalari (v1.19) — system promptning oxiriga. Bu yerdagi HAR API chaqiruvi shundan
+        o'tadi (run_turn, classify, complete_json, translate_items): yangi chaqiruv ham shu yerdan foydalansin."""
+        if self.rules is None:
+            return system
+        try:
+            block = await self.rules.block()
+        except Exception:  # noqa: BLE001 — qoidalarni o'qib bo'lmasa ham javob ketsin
+            log.exception("Ish qoidalarini o'qib bo'lmadi")
+            return system
+        if not block:
+            return system
+        return f"{system}\n\n{block}" if system else block
 
     def build_params(
         self,
@@ -204,7 +222,7 @@ class ClaudeService:
     ) -> dict[str, Any]:
         params: dict[str, Any] = {
             "model": model,
-            "max_tokens": self.max_tokens,
+            "max_tokens": max(self.max_tokens, DEEP_MAX_TOKENS.get(effort or "", 0)),
             "system": system,
             "messages": messages,
         }
@@ -258,6 +276,7 @@ class ClaudeService:
         tool_calls = 0
         tool_rounds = 0
         continuations = 0
+        system = await self._system(system) or system
 
         for _ in range(MAX_CONTINUATIONS + MAX_TOOL_ROUNDS + 1):
             convo = list(messages) + extra
@@ -371,6 +390,9 @@ class ClaudeService:
         )
         # Fikrlash max_tokens ga kiradi: joy qoldiramiz, Haiku'da esa fikrlashni o'chiramiz
         extra: dict[str, Any] = {"thinking": {"type": "disabled"}} if model in CLASSIFY_NO_THINKING else {}
+        system = await self._system(None)
+        if system:
+            extra["system"] = system
         try:
             response = await self.client.messages.create(
                 model=model, max_tokens=1024, output_config={"effort": "low"},
@@ -399,6 +421,7 @@ class ClaudeService:
         Hisobot tahlili uchun (izohlarni tasniflash, vaucher xabarlari): fikrlash o'chiq (Haiku), effort past.
         payload — matn yoki kontent bloklari (matn + rasmlar)."""
         extra: dict[str, Any] = {"thinking": {"type": "disabled"}} if model in CLASSIFY_NO_THINKING else {}
+        system = await self._system(system) or system
         try:
             response = await self.client.messages.create(
                 model=model, max_tokens=max_tokens, system=system, output_config={"effort": "low"},
@@ -437,6 +460,7 @@ class ClaudeService:
         )
         if glossary and glossary.strip():
             system += f"\n\nQo'shimcha ko'rsatmalar va lug'at:\n{glossary.strip()[:4000]}"
+        system = await self._system(system) or system
         payload = json.dumps(items, ensure_ascii=False)
         try:
             response = await self.client.messages.create(

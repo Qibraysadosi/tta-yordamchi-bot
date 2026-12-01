@@ -541,6 +541,7 @@
       row('template', 'key', 'Kirish paroli', a.password_set ? 'o\'rnatilgan' : 'o\'rnatilmagan — yangi odam kira olmaydi', '<span class="value">' + (a.password_set ? 'o\'zgartirish' : 'o\'rnatish') + '</span>' + chev(), 'password') +
       '<div class="meter-row"><div class="k"><span>Kredit sarfi, ' + when(b.cycle_start ? b.cycle_start + 'T00:00:00' : '') + '</span><span>' + money(b.used_all) + (b.monthly > 0 ? ' / $' + b.monthly + ' (' + Math.round(b.percent) + '%)' : '') + '</span></div><div class="bar"><i style="width:' + pct + '%"></i></div></div>' +
       '</div>' +
+      rulesSection(a.rules || { items: [], total: 0, limit: 3000 }) +
       '<div class="section"><div class="section-h">Foydalanuvchilar · ' + active.length + ' ta faol</div>' +
       (a.members.length ? '<div class="group">' + active.map(member).join('') + removed.map(member).join('') + '</div><p class="note">Tumbler o\'chirilsa, odam botga kira olmaydi; qayta yoqish mumkin.</p>' :
         '<div class="group">' + emptyState('users', 'Hali hech kim kirmagan', 'Parolni o\'rnatib, kerakli odamga ayting.') + '</div>') + '</div>' +
@@ -550,6 +551,18 @@
         row('history', 'rotate', 'Oldingi versiya yo\'q', 'zaxira birinchi /yangilash da paydo bo\'ladi', '', 'none')) +
       '</div><p class="note">Qaytish tasdig\'i chatga keladi — bot 10–30 soniyaga qayta ishga tushadi.</p></div>' +
       '<p class="note">Egalar: ' + a.owner_ids.join(', ') + ' · standart model: ' + esc(a.default_model) + '</p>';
+  }
+  function rulesSection(r) {
+    // v1.19: egasi belgilagan ish qoidalari — botdagi hamma AI amal qiladi
+    return '<div class="section"><div class="section-h">Ish qoidalari · ' + r.items.length + ' ta · ' + r.total + '/' + r.limit + ' belgi</div>' +
+      (r.items.length ? '<div class="group">' + r.items.map((x) => row('template', 'brain', esc(x.text), when(x.created_at), chev(), 'open-rule', 'data-id="' + x.id + '"')).join('') + '</div>' :
+        '<div class="group">' + emptyState('brain', 'Hali qoida yo\'q', 'Botga «eslab qol: …» deb yozing — qoida shu yerga tushadi.') + '</div>') +
+      '<p class="note">Botga «eslab qol: …» yoki «yodda tut: …» deb yozsangiz, botdagi hamma AI (suhbat, vaucher o\'qish, kunlik tavsiya, izohlar tahlili) shu qoidaga amal qiladi. Chatda: /qoidalar.</p></div>';
+  }
+  function ruleSheet(x) {
+    openSheet('<h3 class="sheet-title">Ish qoidasi</h3><p class="sheet-sub">' + when(x.created_at) + ' da qo\'shilgan · hamma AI amal qiladi</p>' +
+      '<div class="group"><div class="row no-tile"><span class="body" style="white-space:pre-wrap;font-size:15px">' + esc(x.text) + '</span></div></div>' +
+      '<div class="btn-row"><button class="btn danger" data-action="delete-rule" data-id="' + x.id + '">' + icon('trash') + 'O\'chirish</button></div>');
   }
   function passwordSheet() {
     const set = state.cache.admin && state.cache.admin.password_set;
@@ -605,6 +618,8 @@
         if (tg && tg.openLink) tg.openLink(link.url); else window.open(link.url, '_blank');
       }),
       'file-delete': () => guard(async () => { await api('api/files/' + id, { method: 'DELETE' }); closeSheet(); toast('Fayl o\'chirildi'); render(); }),
+      'open-rule': () => { const x = ((state.cache.admin && state.cache.admin.rules) || { items: [] }).items.find((r) => String(r.id) === id); if (x) ruleSheet(x); },
+      'delete-rule': () => guard(async () => { await api('api/admin/rules/' + id, { method: 'DELETE' }); closeSheet(); notify('success'); toast('Qoida o\'chirildi'); render(); }),
       password: passwordSheet,
       'password-off': () => guard(async () => { await api('api/admin/password', { method: 'POST', body: { remove: true } }); closeSheet(); toast('Parol o\'chirildi'); render(); }),
       backup: () => guard(async () => { toast('Zaxira olinmoqda…'); await api('api/admin/backup', { method: 'POST', body: {} }); notify('success'); toast('Zaxira nusxa chatga yuborildi'); }),

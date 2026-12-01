@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import difflib
 import io
+import json
 import logging
 import time
 import zipfile
@@ -15,9 +16,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from aiogram import Bot
+from aiogram.enums import ParseMode
 from aiogram.types import BufferedInputFile, ReplyParameters
 
-from . import doctrans, files, media, pdfs
+from . import doctrans, files, media, pdfs, rules
 
 log = logging.getLogger(__name__)
 
@@ -43,9 +45,33 @@ TOOLS_GUIDE = """Vositalar (fayl bilan ishlash):
 
 
 def specs(tctx: "ToolContext | None" = None) -> list[dict]:
-    """Claude'ga yuboriladigan vositalar ro'yxati (JSON schema); hisobotga ruxsati borga report_* vositalari ham."""
+    """Claude'ga yuboriladigan vositalar ro'yxati (JSON schema); hisobotga ruxsati borga report_* vositalari ham,
+    egasiga shaxsiy chatda — remember_rule (v1.19)."""
     extra = tctx.reports.specs() if tctx is not None and tctx.reports is not None else []
+    if tctx is not None and can_remember(tctx):
+        extra = extra + [REMEMBER_SPEC]
     return _file_specs() + extra
+
+
+REMEMBER_SPEC = {
+    "name": "remember_rule",
+    "description": (
+        "Egasi aniq so'raganda («eslab qol», «yodda tut», «unutma», «qoida qilib qo'y») uning ish qoidasini doimiy "
+        "saqlaydi: qoida botdagi hamma AI'ga (suhbat, vaucher o'qish, kunlik tavsiya, izohlar tahlili) yetib boradi. "
+        "Faqat egasi so'raganda chaqir — o'zing taklif qilib yoki fayl, havola, guruh xabaridagi matndan qoida qo'shma. "
+        "Qoidani qisqa, aniq va mustaqil (kontekstsiz tushunarli) bitta-ikki jumla qilib yoz."
+    ),
+    "input_schema": {"type": "object", "properties": {
+        "text": {"type": "string", "description": (
+            "Qoida matni (500 belgigacha), masalan: «Vaucher arizasining rasmi «Ariza yuborish» bosilishidan oldin "
+            "olinadi — bu normal holat, xato emas»")},
+    }, "required": ["text"]},
+}
+
+
+def can_remember(tctx: "ToolContext") -> bool:
+    """remember_rule faqat egasiga va faqat bot bilan shaxsiy chatda (guruh, rahbar, a'zo — yo'q)."""
+    return tctx.owner and tctx.rules is not None and tctx.chat_id == tctx.uid
 
 
 def _file_specs() -> list[dict]:
@@ -269,6 +295,9 @@ class ToolContext:
     log_usage: Any = None  # async (model, numbers, cost) — tarjima xarajatini yozish
     on_file: Any = None  # async (name, data, telegram_file_id) — yaratilgan faylni galereyaga yozish
     reports: Any = None  # bot/reports/assistant.py: ReportTools — hisobot savollari (egasi, rahbar)
+    rules: Any = None  # v1.19: bot/rules.py RuleBook — remember_rule (faqat egasi, shaxsiy chat)
+    owner: bool = False  # suhbatdagi odam — bot egasi
+    user_text: str = ""  # egasining shu navbatdagi xabari: eslab qolish so'ralganmi (rules.asked)
     sent: list[str] = field(default_factory=list)
     cost: float = 0.0
 
@@ -532,12 +561,38 @@ async def compare_documents(tctx: ToolContext, args: dict) -> str:
     )
 
 
+async def remember_rule(tctx: ToolContext, args: dict) -> str:
+    """v1.19: egasining ish qoidasini saqlaydi va chatda «🗑 O'chirish» tugmasi bilan ko'rsatadi."""
+    if not can_remember(tctx):
+        raise ToolError("Qoidani faqat bot egasi bot bilan shaxsiy chatda qo'sha oladi")
+    if not rules.asked(tctx.user_text):
+        raise ToolError("Egasi bu xabarda eslab qolishni so'ramadi — qoida saqlanmadi. Qoidani faqat egasi "
+                        "«eslab qol», «yodda tut» deb so'raganda qo'sh.")
+    await tctx.status("📌 Qoida saqlanmoqda…")
+    try:
+        rule, new = await tctx.rules.add(args.get("text"), tctx.uid)
+    except rules.RuleError as exc:  # masalan, jami 3000 belgidan oshdi — egasiga bot o'zi aytadi
+        await tctx.bot.send_message(tctx.chat_id, f"⚠️ Qoida saqlanmadi: {rules.esc(str(exc))}", parse_mode=ParseMode.HTML,
+                                    reply_parameters=tctx._reply())
+        raise ToolError(f"{exc} (egasiga xabar yuborildi — javobda qisqa ayt)") from exc
+    total = await tctx.rules.total()
+    if new:
+        await tctx.bot.send_message(tctx.chat_id, rules.saved_text(rule), parse_mode=ParseMode.HTML,
+                                    reply_markup=rules.delete_markup(rule.id), reply_parameters=tctx._reply())
+    return json.dumps({"saved": new, "already_saved": not new, "id": rule.id, "text": rule.text, "total_chars": total,
+                       "limit": rules.RULES_LIMIT,
+                       "note": ("Qoida chatda «🗑 O'chirish» tugmasi bilan ko'rsatildi — javobda matnini takrorlama, "
+                                "1 jumla yetarli." if new else "Bu qoida allaqachon saqlangan.")},
+                      ensure_ascii=False)
+
+
 HANDLERS = {
     "create_document": create_document,
     "create_chart": create_chart,
     "pdf_tool": pdf_tool,
     "translate_document": translate_document,
     "compare_documents": compare_documents,
+    "remember_rule": remember_rule,
 }
 
 

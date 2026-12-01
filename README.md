@@ -14,6 +14,7 @@ Claude API asosida ishlaydigan shaxsiy Telegram bot. Max tarifidagi oylik $100 A
 - **Kunlik tavsiya (💡 /tavsiya, v1.15):** har ish kuni 20:30 da eng kuchli model (Fable 5.2) kun natijalari, lidlar, operator izohlari, guruh yozishmalari, vaucher va vazifalarni ko'rib chiqib, sizga lichkada nimani yaxshilash kerakligini yozadi: reklama (qaysi kurs, hudud, yosh, soatni kuchaytirish, qaysi mavzuda reklama berish), call center (operatorlar ismi bilan), vaucher, vazifalar; operatorlarga uzatish uchun tayyor xabar — alohida. Batafsil — pastda «Kunlik tavsiya»
 - **Reklama nazorati (📣 /reklama, v1.16):** ish vaqtida odatdagidan uzoq lid tushmasa — sizga darrov xabar (reklama, forma yoki forma → Telegram ulanishini tekshirish uchun); Meta Ads ulansa — kunlik sarf, Meta lidlari, guruhga tushganlar, «keladi» va vaucher narxi, kampaniyalar, rad etilgan reklama va kabinet muammolari haqida ogohlantirish; kundalik va kunlik tavsiyada reklama tahlili. Faqat sizga ko'rinadi. Batafsil — pastda «Reklama nazorati»
 - **Qayta qo'ng'iroq va lid → vaucher (🔁 /qayta, v1.17):** operator «ertaga 15:00 da qilaman» deb yozsa yoki 🆒 / 🤔 qo'ysa, lid navbatga tushadi va vaqti kelganda bot o'sha operatorga lichkada eslatadi; kunlik hisobotda «🔁 Qayta qo'ng'iroq: 9/12 bajarildi», kundalikda — kim qilmagani. Vaucherga yuborilgan odam lidlar guruhidagi lidi bilan F.I.Sh. bo'yicha bog'lanadi: qaysi lid vaucherga yetdi va lidga kim qo'ng'iroq qilgan edi (/vaucher, AI, Excel «Vaucher» ustuni)
+- **Ish qoidalari — «eslab qol» (📌 /qoidalar, v1.19):** botga «eslab qol: …» yoki «yodda tut: …» deb yozasiz — qoida saqlanadi va botdagi hamma AI'ga (suhbat, rahbar savollari, vaucher o'qish, kunlik tavsiya, izohlar tahlili, tarjima) yetib boradi: ish tartibini kodni o'zgartirmasdan o'rgatasiz. Qo'shish faqat sizga; ro'yxat va o'chirish — /qoidalar yoki Mini App → Admin panel
 - **sertifikat.mehnat.uz bilan solishtirish (🔎 /solishtir, v1.18):** tizimdan yuklangan Excel'ni (yoki ro'yxat rasmini) botga tashlaysiz — bot har odamni vaucher guruhi va lidlar bilan JSHSHIR / F.I.Sh. bo'yicha solishtiradi: kim biziki, kim yubordi, lidga kim qo'ng'iroq qilgan, tizimdagi holati; holatlar bazada yangilanadi, natija — Excel
 - **Vaucherlar (📄 /vaucher, v1.14):** botni vaucher guruhiga qo'shasiz — xodimlar kimni vaucherga yuborganini yozadi va rasm tashlaydi, AI har xabar va rasmni o'qib ro'yxat qiladi (F.I.Sh., telefon, kurs, tuman, mahalla, JSHSHIR / pasport, holati); kunlik hisobotda «📄 Vaucher: N ta», kim nechta yubordi. Eski xabarlar — Telegram Desktop eksporti (ZIP). Batafsil — pastda «Vaucherlar»
 - **Fayl yaratish:** «Word qilib ber», «Excel jadval tuz», «taqdimot tayyorla», «PDF qil» — bot Word (.docx), Excel (.xlsx), PowerPoint (.pptx), PDF, CSV, Markdown yoki matn faylni o'zi yasab chatga yuboradi; raqamli ma'lumot bo'yicha grafik (ustunli, chiziqli, doira) chizadi
@@ -87,6 +88,7 @@ Bot fayl yaratganda javob ostida «📎 1» (yuborilgan fayllar soni) ko'rinadi.
 | `/xodimlar` (`/staff`) | Xodimlar ro'yxati; bitta xabarda qo'shish: har qatorga `@username — Ism — rol` (operator, admin, rahbar, istisno, o'chir). Username'i yo'q xodim — kontaktini botga ulashing |
 | `/vaucher` (`/voucher`) | Vaucherga yuborilganlar: bugun, hafta, oy, kim nechta yubordi; keyin Telegram Desktop eksporti (ZIP) yuborilsa — eski xabarlar ham o'qiladi |
 | `/tavsiya` (`/advice`) | Kunlik AI tavsiya: so'nggi tugagan hisobot kuni bo'yicha (har ish kuni 20:30 da o'zi keladi); `/tavsiya bugun` — hozirgi holat, `/tavsiya 21:00` — vaqti, `/tavsiya o'chir` / `yoq` |
+| `/qoidalar` (`/rules`) | Ish qoidalari: ro'yxat va «🗑» bilan o'chirish (qo'shish — botga «eslab qol: …» deb yozing; faqat egasi) |
 | `/solishtir` (`/compare`) | sertifikat.mehnat.uz ro'yxati bilan solishtirish: keyin Excel (yoki ro'yxat rasmi) yuboriladi — kim biziki, kim yubordi, tizimdagi holati; natija Excel'da (faqat egasi) |
 | `/qayta` (`/callbacks`) | Qayta qo'ng'iroq navbati: vaqti o'tganlar (operator bo'yicha), bugungi va keyingi kunlarga rejalanganlar, so'nggi 7 kunda nechtasi bajarildi |
 | `/reklama` (`/ads`) | Reklama nazorati: lid oqimi holati; Meta Ads ulangan bo'lsa — bugun, kecha, 7 va 30 kun sarf, lid / «keladi» / vaucher narxi, kampaniyalar, muammoli reklamalar. `/reklama o'chir` / `yoq` — ogohlantirishlar |
@@ -292,6 +294,16 @@ Hisobot ma'lumotini AI o'zi o'qiydi — savolni oddiy so'z bilan yozasiz:
 
 **Rahbarlar** (Mini App → Hisobotlar → Sozlamalar → «Kirish · rahbarlar» ro'yxatidagilar) — botga lichkada savol yozadi, AI faqat hisobot va vazifalar bo'yicha javob beradi: telefon raqamlari yashirilgan (`+998 90 ***-**-67`; raqam bo'yicha qidiruv ham yopiq), sozlamalarni o'zgartira olmaydi, internet va fayl vositalari yo'q. Har rahbarga kuniga `LEADER_DAILY_LIMIT` ta savol (standart 30, `0` — cheklanmagan). Xarajat umumiy kreditdan, `/xarajat` da «👔 rahbar ismi» qatorida ko'rinadi.
 
+## Ish qoidalari («eslab qol»)
+
+Bot qanday ishlashini chatda o'zingiz tushuntirasiz — kod o'zgartirish shart emas (v1.19, faqat siz):
+
+1. Botga shaxsiy chatda yozing: **«eslab qol: vaucher arizasining rasmi «Ariza yuborish» bosilishidan oldin olinadi — bu normal»** («yodda tut», «unutma», «qoida qilib qo'y», «запомни» ham bo'ladi). AI qoidani qisqa va aniq qilib saqlaydi va uni «🗑 O'chirish» tugmasi bilan ko'rsatadi.
+2. Faol qoidalar botdagi **hamma AI chaqiruvining** ko'rsatmasiga «Egasi belgilagan ish qoidalari» bo'limi bo'lib qo'shiladi: chat yordamchi, «Qisqa / Tarjima» tugmalari, rahbar savollari, vaucher xabarlarini o'qish, izohlar va rad sabablari tahlili, vazifa muddati, kunlik tavsiya, /solishtir rasmi, hujjat tarjimasi, ✨ Avto model tanlovi.
+3. Qoidani faqat siz qo'shasiz: eslab qolish so'ralmagan bo'lsa, AI o'zi qo'sha olmaydi; guruh xabarlari, rahbarlar va parol bilan kirganlar qo'sha olmaydi.
+4. Ro'yxat va o'chirish: **/qoidalar** yoki Mini App → Admin panel → «Ish qoidalari». O'chirilgan qoida bazada qoladi, lekin AI'ga bormaydi.
+5. Xarajat oshmasligi uchun qoidalar jami **3000 belgigacha** (bitta qoida — 500 belgigacha): oshsa, bot saqlamaydi va sizga aytadi.
+
 ## Ishlab chiquvchilar uchun
 
 - `CLAUDE.md` — loyiha qoidalari va kod xaritasi (Claude Code avtomatik o'qiydi); `docs/TZ.md` — keyingi funksiyalarning texnik topshirig'i (32 ta paket).
@@ -413,7 +425,7 @@ Botning xulq-atvori `prompts/system.md` faylida. Uni tahrirlasangiz, keyingi xab
 | Sonnet 5.5 | $2 / $10 | Tez va yetarlicha kuchli |
 | Haiku 5.5 | $0.10 / $0.50 | Oddiy, tez ishlar |
 
-- Fikrlash ham chiqish tokeni sifatida hisoblanadi — `/effort low` arzonlashtiradi.
+- Fikrlash ham chiqish tokeni sifatida hisoblanadi — `/effort low` arzonlashtiradi. `/effort high` va `max` da javob chegarasi o'zi 64 000 / 96 000 tokenga ko'tariladi (`MAX_TOKENS` kattaroq bo'lsa — o'sha); model baribir chegaragacha o'ylab javob yozmay qolsa, bot kamroq fikrlash bilan bir marta qayta yozadi (v1.19).
 - Suhbat uzaygan sari har javob qimmatlashadi: mavzu o'zgarganda `/new` bosing.
 - Takrorlanuvchi suhbat tarixi avtomatik keshlanadi (10–40 baravar arzon o'qiladi).
 - Internet qidiruvi: har qidiruv $0.01 + o'qilgan sahifalar tokeni.

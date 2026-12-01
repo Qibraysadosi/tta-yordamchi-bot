@@ -30,7 +30,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 
-from . import branding, export, links, media, scheduler, tools, translit
+from . import branding, export, links, media, rules, scheduler, tools, translit
 from .access import MIN_PASSWORD_LENGTH, AttemptLimiter, hash_password, verify_password
 from .claude import ClaudeError, ClaudeService, TurnResult
 from .config import Settings
@@ -99,6 +99,7 @@ OWNER_COMMANDS = COMMANDS + [
     BotCommand(command="reklama", description="📣 Reklama nazorati: Meta Ads, lid oqimi"),
     BotCommand(command="qayta", description="🔁 Qayta qo'ng'iroq navbati"),
     BotCommand(command="solishtir", description="🔎 sertifikat.mehnat.uz ro'yxati bilan solishtirish"),
+    BotCommand(command="qoidalar", description="📌 Ish qoidalari — hamma AI amal qiladi"),
 ]
 UPDATE_WAIT_SECONDS = 15 * 60
 # Bot yuborgan, lekin suhbat tarixida yo'q xabarlar: ularga javob (reply) yozilsa, matni iqtibos qilinadi
@@ -193,6 +194,8 @@ ADMIN_HELP = (
     "kelganda bot operatorga eslatadi, hisobotda «9/12 bajarildi»\n"
     "🔎 /solishtir — sertifikat.mehnat.uz'dan yuklangan Excel (yoki ro'yxat rasmi) bilan solishtirish: kim biziki "
     "(vaucher guruhi va lidlar, JSHSHIR / F.I.Sh. bo'yicha), kim yubordi, tizimdagi holati; holatlar bazada yangilanadi\n"
+    "📌 /qoidalar — ish qoidalari: botga «eslab qol: …» yoki «yodda tut: …» deb yozsangiz, qoida botdagi hamma AI'ga "
+    "(suhbat, vaucher o'qish, kunlik tavsiya, izohlar tahlili) qo'shiladi; ro'yxat va o'chirish shu yerda\n"
     "💬 Hisobot savollari — chatda oddiy yozing: «bugun nechta qo'ng'iroq bo'ldi?», «5-noyabrda nechta lid "
     "tushdi?», «kechagi hisobotni yubor», «o'tgan hafta Excel'ini tashla», «qaysi kursdan lid ko'p?», «Malika "
     "vazifani bajardimi?» — AI hisobot ma'lumotidan javob beradi, hisobot va Excel'ni shu chatga yuboradi. Rahbarlar "
@@ -301,6 +304,7 @@ class AppContext:
     restart_delay: float = 1.0
     dispatcher: Dispatcher | None = None
     reports: Any = None  # bot/reports/service.py: ReportService (call center hisobotlari)
+    rules: Any = None  # v1.19: bot/rules.py RuleBook — egasi qoidalari (build_dispatcher ulaydi)
 
     def is_owner(self, user_id: int) -> bool:
         return user_id in self.settings.owner_ids
@@ -889,6 +893,40 @@ async def cmd_members(message: Message, ctx: AppContext) -> None:
         return
     text, keyboard = await members_view(ctx)
     await message.answer(text, parse_mode=ParseMode.HTML, reply_markup=keyboard)
+
+
+async def cmd_rules(message: Message, ctx: AppContext) -> None:
+    """/qoidalar — egasi belgilagan ish qoidalari (v1.19): ro'yxat va o'chirish tugmalari."""
+    if not await _owner_only(message, ctx) or ctx.rules is None:
+        return
+    text, keyboard = rules.list_view(await ctx.rules.active(), ZoneInfo(ctx.settings.timezone))
+    await message.answer(text, parse_mode=ParseMode.HTML, reply_markup=keyboard)
+
+
+async def cb_rule(callback: CallbackQuery, ctx: AppContext) -> None:
+    """rule:del:<id> — saqlangan qoida xabaridagi tugma; rule:ls:<id> — /qoidalar ro'yxatidagi tugma."""
+    if not ctx.is_owner(callback.from_user.id) or ctx.rules is None:
+        await callback.answer("⛔ Ruxsat yo'q")
+        return
+    _, source, raw_id = ((callback.data or "") + "::").split(":", 2)
+    try:
+        rule_id = int(raw_id.strip(":"))
+    except ValueError:
+        await callback.answer()
+        return
+    removed = await ctx.rules.remove(rule_id, callback.from_user.id)
+    await callback.answer("🗑 Qoida o'chirildi" if removed else "Bu qoida allaqachon o'chirilgan")
+    if not isinstance(callback.message, Message):
+        return
+    with contextlib.suppress(TelegramBadRequest):
+        if source == "ls":
+            text, keyboard = rules.list_view(await ctx.rules.active(), ZoneInfo(ctx.settings.timezone))
+            await callback.message.edit_text(text, parse_mode=ParseMode.HTML, reply_markup=keyboard)
+        elif removed is not None:
+            await callback.message.edit_text(f"🗑 <b>Qoida o'chirildi</b>\n<s>{rules.esc(removed.text)}</s>",
+                                             parse_mode=ParseMode.HTML)
+        else:
+            await callback.message.edit_reply_markup(reply_markup=None)
 
 
 async def cb_member(callback: CallbackQuery, ctx: AppContext) -> None:
@@ -1783,9 +1821,17 @@ def refusal_message(result: TurnResult) -> str:
     return text + "\n\nSavolni boshqacha ifodalab ko'ring. Keyingi savollar ham rad etilsa, /new bilan yangi suhbat boshlang."
 
 
+def empty_cut(result: TurnResult, tool_ctx: ToolContext | None = None) -> bool:
+    """Model chegaragacha o'ylab (yoki juda katta fayl matnini yozib) qoldi — foydalanuvchiga hech narsa yetmadi."""
+    return result.stop_reason == "max_tokens" and not result.text.strip() and not (tool_ctx is not None and tool_ctx.sent)
+
+
 def _stop_notes(result: TurnResult, long_context: int) -> list[str]:
     notes = []
-    if result.stop_reason == "max_tokens":
+    if result.stop_reason == "max_tokens" and not result.text.strip():
+        notes.append("⚠️ Javob chegaraga sig'madi: model juda uzoq o'yladi yoki juda katta fayl yozmoqchi bo'ldi. "
+                     "Savolni qismlarga bo'ling yoki /effort ni pasaytiring.")
+    elif result.stop_reason == "max_tokens":
         notes.append("✂️ Javob uzunlik chegarasiga yetib kesildi. Davomi uchun «davom et» deb yozing.")
     elif result.stop_reason == "pause_turn":
         notes.append("ℹ️ Qidiruv juda uzoq davom etib to'xtatildi — javob to'liq bo'lmasligi mumkin.")
@@ -1824,6 +1870,13 @@ async def _footer(
             if cycle >= 0.8 * budget:
                 parts.append(f"⚠️ kredit {cycle / budget:.0%}")
     return " · ".join(parts)
+
+
+CUT_RETRY_HINT = (
+    "Muhim: oldingi urinishda fikrlash (yoki vositaga yozilayotgan fayl matni) javob chegarasini to'ldirib yubordi va "
+    "foydalanuvchiga hech narsa yetmadi. Endi qisqa o'yla va darhol javob yoz. Javob juda uzun bo'lsa — eng muhim "
+    "qismini yoz va oxirida davomini yozishni taklif qil; fayl kerak bo'lsa — matnini ixchamroq qil."
+)
 
 
 async def _generate(
@@ -2152,6 +2205,9 @@ async def _chat(
     if report_tools is not None:
         report_tools.bind(bot, chat_id, uid)  # report_send — hisobot / Excel shu chatga
         extra += "\n\n" + report_tools.guide()
+    owner_chat = ctx.is_owner(uid) and chat_id == uid and ctx.rules is not None  # v1.19: faqat egasi qoida qo'shadi
+    if owner_chat:
+        extra += "\n\n" + rules.RULES_GUIDE
     system = ctx.prompt.build(extra=extra)
 
     live = await LiveMessage.start(bot, chat_id, reply_to, label(model))
@@ -2168,6 +2224,8 @@ async def _chat(
     tool_ctx = ToolContext(
         bot=bot, chat_id=chat_id, reply_to=reply_to, uid=uid, files=ctx.raw.recent(uid), model=model,
         claude=ctx.claude, live=live, log_usage=log_tool_usage, on_file=remember_file, reports=report_tools,
+        rules=ctx.rules if owner_chat else None, owner=owner_chat,
+        user_text="\n".join(b.get("text", "") for b in user_blocks if isinstance(b, dict) and b.get("type") == "text"),
     )
 
     async def save_turn(answer: str) -> int:
@@ -2206,6 +2264,22 @@ async def _chat(
         if result.refused:
             await live.fail(refusal_message(result))
             return None
+        if empty_cut(result, tool_ctx) and effort != "low":
+            # Hech narsa yozilmay chegaraga yetdi (effort max — fikrlash butun chegarani yeydi): kamroq fikrlash bilan
+            # bir marta qayta — «✂️ … davom et» deb bo'sh javob qolmasin
+            first_effort, effort, wasted = effort, ("low" if effort == "medium" else "medium"), result.cost
+            live.reset("⏳ Model juda uzoq o'yladi va javobga joy qolmadi — kamroq fikrlash bilan qayta yozilmoqda…",
+                       label(model))
+            result = await _generate(
+                ctx, uid, live, model=model, system=system + "\n\n" + CUT_RETRY_HINT, messages=messages,
+                effort=effort, web_search=s.web_search, notes=notes, tool_ctx=tool_ctx,
+            )
+            if result.refused:
+                await live.fail(refusal_message(result))
+                return None
+            result.cost += wasted  # javob ostidagi narxda ikkala urinish (usage_log'ga har biri alohida yozilgan)
+            notes.append(f"ℹ️ Birinchi urinishda model chegaragacha o'ylab qoldi (effort {first_effort or 'standart'}) — "
+                         f"javob effort {effort} bilan qayta yozildi.")
 
         text = result.text
         if not text.strip() and tool_ctx.sent:
@@ -2288,6 +2362,7 @@ def build_router() -> Router:
     router.message.register(cmd_cancel, Command("bekor", "cancel"))
     router.message.register(cmd_password, Command("parol", "password"))
     router.message.register(cmd_members, Command("foydalanuvchilar", "users"))
+    router.message.register(cmd_rules, Command("qoidalar", "rules"))
     router.message.register(cmd_source, Command("kod", "source"))
     router.message.register(on_unknown_command, F.text.regexp(COMMAND_LIKE))
     router.message.register(on_attachment, F.photo | F.document)
@@ -2304,6 +2379,7 @@ def build_router() -> Router:
     router.callback_query.register(cb_template, F.data.startswith("tpl:"))
     router.callback_query.register(cb_answer, F.data.startswith("ans:"))
     router.callback_query.register(cb_member, F.data.startswith("rm:") | F.data.startswith("rs:"))
+    router.callback_query.register(cb_rule, F.data.startswith("rule:"))
     router.callback_query.register(cb_update, F.data.startswith("up:"))
     router.callback_query.register(cb_github, F.data.in_({CALLBACK_GITHUB_INSTALL, CALLBACK_GITHUB_CHECK}))
     return router

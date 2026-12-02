@@ -136,10 +136,14 @@ def test_password_gate_and_members(tmp_path):
             assert "Ruxsat yo'q" in env.session.of("AnswerCallbackQuery")[-1].text
             assert (await env.db.member(GUEST)).active
 
-            # egasi ro'yxatni ko'radi va chiqarib yuboradi
+            # egasi ro'yxatni ko'radi va chiqarib yuboradi; egasining /yordam matni uzun — bo'laklab (v1.21.2)
+            before = len(env.session.of("SendMessage"))
             await env.send_text("/yordam")
-            assert "/yangilash" in sent() and "/kod" in sent() and "Parol: o'rnatilgan ✅" in sent()
-            assert "Foydalanuvchilar: 1 ta" in sent()
+            parts = [m.text for m in env.session.of("SendMessage")[before:]]
+            help_text = "\n".join(parts)
+            assert len(parts) >= 2 and all(len(part.encode("utf-16-le")) // 2 <= 4096 for part in parts)
+            assert "/yangilash" in help_text and "/kod" in help_text and "Parol: o'rnatilgan ✅" in help_text
+            assert "Foydalanuvchilar: 1 ta" in help_text
             await env.send_text("/foydalanuvchilar")
             listing = env.session.of("SendMessage")[-1]
             assert "Shohrux" in listing.text

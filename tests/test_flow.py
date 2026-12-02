@@ -170,9 +170,13 @@ def test_start_help(tmp_path):
         assert env.session.photo_uploads == 1
         await env.send_text("/start")  # ikkinchi marta rasm qayta yuklanmaydi — file_id keshdan
         assert env.session.photo_uploads == 1 and env.session.of("SendPhoto")[-1].photo.startswith("photo-")
+        before = len(env.session.of("SendMessage"))
         await env.send_text("/yordam")
-        msg = env.session.of("SendMessage")[-1]
-        assert msg.parse_mode == "HTML" and "/model" in msg.text and "Admin panel" in msg.text
+        parts = env.session.of("SendMessage")[before:]  # egasiga uzun matn — bo'laklab (v1.21.2)
+        assert parts and all(m.parse_mode == "HTML" for m in parts)
+        assert all(len(m.text.encode("utf-16-le")) // 2 <= 4096 for m in parts)
+        help_text = "\n".join(m.text for m in parts)
+        assert "/model" in help_text and "Admin panel" in help_text
         await env.send_text("/nimadir")
         assert "Bunday buyruq yo'q" in env.session.of("SendMessage")[-1].text
         await env.close()

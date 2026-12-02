@@ -44,6 +44,7 @@ from .reports.analysis import USAGE_NAME as REPORT_USAGE_NAME
 from .reports.analysis import USAGE_UID as REPORT_USAGE_UID
 from .reports.assistant import leader_system
 from .reports.leads import mask_phones
+from .reports.render import split_message
 from .tgformat import format_answer, split_plain
 from .github import GitHubClient, GitHubError, is_newer
 from .tools import RawFile, RawStore, ToolContext
@@ -571,7 +572,8 @@ async def cmd_help(message: Message, ctx: AppContext) -> None:
     text = HELP_TEXT
     if ctx.is_owner(message.from_user.id):
         text += "\n\n" + await admin_panel_text(ctx)
-    await message.answer(text, parse_mode=ParseMode.HTML)
+    for part in split_message(text):  # v1.21.2: egasining matni Telegram chegarasidan (4096) uzun — bo'laklab
+        await message.answer(part, parse_mode=ParseMode.HTML)
 
 
 async def cb_menu(callback: CallbackQuery, ctx: AppContext) -> None:

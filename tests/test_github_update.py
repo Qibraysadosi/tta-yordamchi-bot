@@ -372,8 +372,10 @@ def test_github_update_flow(tmp_path):
             assert "o'chiq" in sent().text
             await env.send_text("/yangilash")
             assert sent().reply_markup is None
-            await env.send_text("/yordam")
-            assert "/yangilash github" in sent().text and "/yangilash tekshir" in sent().text
+            before = len(env.session.of("SendMessage"))
+            await env.send_text("/yordam")  # egasiga bir necha xabar (v1.21.2)
+            help_text = "\n".join(m.text for m in env.session.of("SendMessage")[before:])
+            assert "/yangilash github" in help_text and "/yangilash tekshir" in help_text
         finally:
             await env.close()
     run(go())

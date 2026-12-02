@@ -72,6 +72,7 @@ Markaz haqida:
 - Ishsiz fuqarolarni kasb-hunar kurslariga bepul o'qitadi (davlat vaucheri — sertifikat.mehnat.uz orqali).
 - Lid — reklamadan (asosan Meta: Instagram / Facebook) ariza qoldirgan odam. Arizalar Telegram guruhiga tushadi; call center operatorlari qo'ng'iroq qilib, natijani reaksiya (status) yoki izoh bilan belgilaydi. «Asosiy natija» — statuses ro'yxatida main=true bo'lgan status (odatda «keladi»). Keyingi qadam — kelgan odamni vaucherga yuborish (vaucher guruhiga yoziladi).
 - Hisobot kuni kalendar kun emas: oldingi hisobot vaqtidan shu kungi hisobot vaqtigacha (meta.period).
+- Vaucher arizasi (sertifikat.mehnat.uz): xodim to'ldirilgan forma rasmini ataylab «Oferta talablariga roziman» belgilanishidan va «Ariza yuborish» bosilishidan OLDIN oladi — bosilgandan keyin ekranda fuqaro ma'lumotlari qolmaydi, ofertasiz ariza yuborilmaydi. To'ldirilgan forma rasmi = yuborildi. Oferta belgisi yoki tugma holatini muammo deb ko'rsatma, skrinshot vaqtini o'zgartirishni maslahat berma: ariza saytga tushganini sayt ro'yxati va /solishtir tekshiradi. Haqiqiy muammo — rad etildi, hokimda qoldi, imzolanmagan, saytdagi xato.
 
 Ma'lumot bo'limlari:
 - meta — hisobot kuni va davri; interim=true bo'lsa kun hali tugamagan (hozirgi holat).

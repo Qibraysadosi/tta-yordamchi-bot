@@ -341,6 +341,7 @@ MIGRATIONS = {
     "rp_people": {"title": "TEXT NOT NULL DEFAULT ''"},  # v1.11: lavozim («admin» — administrator, operatorlar bilan)
     "rp_vouchers": {"voucher_no": "TEXT NOT NULL DEFAULT ''"},  # v1.16.1: vaucher raqami (masalan, 261-190757)
     "rp_statuses": {"retry_minutes": "INTEGER NOT NULL DEFAULT 0"},  # v1.17: shu statusdan keyin qayta qo'ng'iroq (daqiqa)
+    "rp_voucher_events": {"void": "INTEGER NOT NULL DEFAULT 0"},  # v1.21.1: 1 — sanalmaydi (o'chirilmaydi, tarix qoladi)
 }
 TITLE_LIMIT = 48
 

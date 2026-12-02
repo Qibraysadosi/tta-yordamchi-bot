@@ -77,8 +77,8 @@ FIELD = 120
 NOTE = 200
 REPLY_SHOWN = 400
 LIST_LIMIT, LIST_MAX = 50, 200
-OFERTA_FIX_KEY = "report:oferta_fix2"  # eski izohlar bir marta tuzatildi (bot_config; v1.21.1 da — report:oferta_fix)
-OFERTA_FIX_VERSION = "v1.21.2"  # v1.21.2: skrinshot tavsiflari ham («tasdiqlash skrinshotda yo'q» …) — qayta bir marta
+OFERTA_FIX_KEY = "report:oferta_fix3"  # eski izohlar bir marta tuzatildi (bot_config; avval report:oferta_fix, …_fix2)
+OFERTA_FIX_VERSION = "v1.21.3"  # v1.21.3: «ma'lumotlar kiritilgan», «forma skrinshoti» + egasi tasdiqlagan 2 ta yozuv
 REPORT_PART = 3500  # tuzatish ro'yxati — Telegram xabari chegarasidan kichik bo'laklar
 SENDERS_SHOWN = 6
 WEAK_SHOWN = 20  # voucher_list: ma'lumoti yetarli bo'lmaganlardan shuncha ism
@@ -101,16 +101,26 @@ _OFERTA = re.compile(
     r"|belgi(?:si)?\s+(?:yo.?q|qo.?yilmagan)|белги(?:си)?\s+(?:йўқ|қўйилмаган)"
     r"|rozi\w*\W+(?:\w+\W+){0,3}belgi|розил\w*\W+(?:\w+\W+){0,3}белги"
     r"|yuborish\W+(?:\w+\W+){0,2}bos|юбориш\W+(?:\w+\W+){0,2}бос|yuborish\s+bosqich|(?:yuborish|bosish)dan\s+oldin"
-    r"|yuborilgan\w*\s+(?:hali\s+)?(?:aniq\s+emas|noma.?lum|ko.?rinmaydi|tasdiqlanmagan)"
+    r"|yuboril(?:gan|ish)\w*\s+(?:hali\s+)?(?:aniq\s+emas|noma.?lum|ko.?rinmaydi|tasdiqlanmagan)"
     r"|(?:skrinshot|скриншот)\w*\W+(?:\w+\W+){0,3}(?:yo.?q|ko.?rinmaydi|нет|не\s+вид)"
     r"|tasdi[qg]\w*\W+(?:\w+\W+){0,2}(?:noma.?lum|aniq\s+emas|ko.?rinmaydi)|подтвержд\w*\W+(?:\w+\W+){0,2}неизвест"
-    r"|(?:forma|форма|portal|портал)\w*\s+(?:\w+\s+)?to.?ldirilgan|to.?ldirilgan\s+(?:ariza\s+)?forma",
+    r"|(?:forma|форма|portal|портал)\w*\s+(?:\w+\s+)?to.?ldirilgan|to.?ldirilgan\s+(?:ariza\s+)?forma"
+    # v1.21.3: «Ariza formasi skrinshoti: ma'lumotlar kiritilgan», «Yuborilganligi ("Ariza yuborish")»
+    r"|(?:ma.?lumot|forma|ariza)\w*\s+(?:\S+\s+)?kiritilgan|(?:forma|ariza)\w*\s+skrinshot|yuborilganligi"
+    r"|[\"«“(]\s*ariza\s+yuborish\s*[\"»”)]",
     re.IGNORECASE)
 _UNSENT = re.compile(  # oferta gapi bor izohda shu ham olib tashlanadi: «ariza yuborilmagan» — forma rasmidan xulosa
     r"yuborilmag|yuborilmad|topshirilmag|jo.?natilmag|юборилмаг|топширилмаг|не\s+отправ|не\s+пода", re.IGNORECASE)
 _REAL_PROBLEM = re.compile(  # shu so'z bor gap oferta bilan birga bo'lsa ham qoladi
-    r"xato|хато|ошибк|error|rad\s+et|рад\s+эт|bekor|бекор|hokim|ҳоким|хоким|imzo|имзо|muhr|муҳр|мухр|печат",
+    r"xato|хато|ошибк|error|rad\s+et|рад\s+эт|bekor|бекор|hokim|ҳоким|хоким|imzo|имзо|muhr|муҳр|мухр|печат"
+    r"|noto.?g.?ri|нотўғри|неправил|неверн",
     re.IGNORECASE)
+# v1.21.3: egasi 3-dekabrda tasdiqlagan aniq tuzatishlar — faqat holati hali «boshqa» bo'lsa (fix_oferta):
+# izoh boshlanishi → (yangi holat, izohdan shu boshlanish olib tashlansinmi)
+APPROVED_FIXES: tuple[tuple[re.Pattern[str], str, bool], ...] = (
+    (re.compile(r"^yuborilganligi\s*\(\s*[\"«“]?ariza\s+yuborish[\"»”]?\s*\)\s*(?:va\s+)?", re.IGNORECASE), "sent", True),
+    (re.compile(r"^ish\s+haq+i\s+ko.?rinmayapti\s+deb\s+[ao]tkaz", re.IGNORECASE), "rejected", False),
+)
 _OFERTA_SIGN = re.compile(r"(?:of+ert|оферт)\w*(?:\W+\w+){0,2}?\W+(?:imzo|имзо)\w*", re.IGNORECASE)  # «oferta imzolanmagan»
 _CONJ = r"va|lekin|ammo|biroq|hamda|ва|лекин|аммо|бироқ|ҳамда|и|но"
 _CLAUSES = re.compile(rf"([.;!?]+(?:\s+|$)|[,:]\s*|\s+[—–-]+\s+|\s+(?:{_CONJ})\s+)", re.IGNORECASE)  # ajratgich saqlanadi
@@ -189,6 +199,18 @@ def number_in_note(note: Any) -> str:
     """Izohga yozilib qolgan vaucher raqami («Vaucher № 261-190757» → 261-190757)."""
     found = _VOUCHER_NO_NOTE.search(str(note or ""))
     return voucher_number(found.group(1)) if found else ""
+
+
+def approved_fix(status: str, note: Any) -> tuple[str, str] | None:
+    """v1.21.3: egasi tasdiqlagan tuzatish (APPROVED_FIXES) — (yangi holat, yangi izoh) yoki None."""
+    text = " ".join(str(note or "").split())
+    if status != "other" or not text:
+        return None
+    for pattern, new_status, strip in APPROVED_FIXES:
+        if pattern.search(text):
+            rest = pattern.sub("", text, count=1).strip() if strip else text
+            return new_status, (rest[:1].upper() + rest[1:])
+    return None
 
 
 def clean_note(note: Any) -> str:
@@ -517,26 +539,34 @@ class VoucherStore(ReportStore):
         sababi faqat shu bo'lganlar «yuborildi»ga qaytadi: shu holatni yozgan «boshqa» hodisasi o'chirilmaydi, faqat
         sanalmaydi (void = 1); «yuborildi» hodisasi bo'lmasa — yozuv vaqtiga qo'shiladi. Tasdiqlangan, rad etilgan va
         boshqalarning holatiga tegilmaydi; qolgan maydonlar (updated_at ham) o'zgarmaydi. Natija — o'zgargan yozuvlar."""
-        rows = await self._all("SELECT id, chat_id, message_id, created_at, name, status, status_msg, note"
+        rows = await self._all("SELECT id, chat_id, message_id, created_at, name, status, status_at, status_msg, note"
                                " FROM rp_vouchers WHERE note != '' ORDER BY id")
         changed: list[dict] = []
         for row in rows:
             note = row["note"]
-            cleaned = clean_note(note)
-            if cleaned == " ".join(str(note).split()):
-                continue
-            status = "sent" if row["status"] == "other" and not cleaned else row["status"]
+            approved = approved_fix(row["status"], note)  # v1.21.3: egasi tasdiqlagan yozuvlar
+            if approved:
+                status, cleaned = approved
+            else:
+                cleaned = clean_note(note)
+                if cleaned == " ".join(str(note).split()):
+                    continue
+                status = "sent" if row["status"] == "other" and not cleaned else row["status"]
             await self.conn.execute("UPDATE rp_vouchers SET note = ?, status = ? WHERE id = ?",
                                     (cleaned, status, row["id"]))
             if status != row["status"]:
-                await self.conn.execute(  # yangi post bilan yozilganda status_msg bo'sh — hodisa post xabarida
+                event_msg = row["status_msg"] or row["message_id"]  # yangi post bilan yozilganda — post xabarida
+                await self.conn.execute(
                     "UPDATE rp_voucher_events SET void = 1 WHERE voucher_id = ? AND status = 'other' AND message_id = ?",
-                    (row["id"], row["status_msg"] or row["message_id"]))
+                    (row["id"], event_msg))
+                # «yuborildi» — yozuv vaqtiga (post bilan), boshqa holat — «boshqa» yozilgan paytga, o'sha xabar bilan
+                at, msg = (row["created_at"], row["message_id"]) if status == "sent" else (
+                    row["status_at"] or row["created_at"], event_msg)
                 await self.conn.execute(
                     "INSERT OR IGNORE INTO rp_voucher_events (voucher_id, status, at, chat_id, message_id)"
-                    " SELECT ?, 'sent', ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM rp_voucher_events"
-                    " WHERE voucher_id = ? AND status = 'sent' AND void = 0)",
-                    (row["id"], row["created_at"], row["chat_id"], row["message_id"], row["id"]),
+                    " SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM rp_voucher_events"
+                    " WHERE voucher_id = ? AND status = ? AND void = 0)",
+                    (row["id"], status, at, row["chat_id"], msg, row["id"], status),
                 )
             changed.append({"id": row["id"], "name": row["name"], "created_at": row["created_at"],
                             "old_note": note, "note": cleaned, "old_status": row["status"], "status": status})
@@ -794,8 +824,9 @@ class VoucherService:
         db = self.ctx.db
         if await db.get_config(OFERTA_FIX_KEY):
             return None
-        rows = await self.store._all("SELECT note FROM rp_vouchers WHERE note != ''")
-        if not any(clean_note(r["note"]) != " ".join(str(r["note"]).split()) for r in rows):
+        rows = await self.store._all("SELECT status, note FROM rp_vouchers WHERE note != ''")
+        if not any(approved_fix(r["status"], r["note"]) or clean_note(r["note"]) != " ".join(str(r["note"]).split())
+                   for r in rows):
             await db.set_config(OFERTA_FIX_KEY, json.dumps({"at": now_iso(), "changed": 0}))
             return []
         backup = Path(self.ctx.settings.db_path).parent / "backups" / f"oferta-fix-{datetime.now(self.tz):%Y%m%d-%H%M%S}.db"
@@ -819,9 +850,11 @@ class VoucherService:
     def oferta_report(self, changed: list[dict], backup: Path) -> list[str]:
         if not changed:
             return []
-        reverted = [c for c in changed if c["status"] != c["old_status"]]
+        moves = Counter(c["status"] for c in changed if c["status"] != c["old_status"])
+        moved = ", ".join(f"{moves[s]} tasi «📝 boshqa» → «{status_text(s)}»" for s in STATUSES if moves.get(s)) or (
+            "0 tasi «📝 boshqa» → «📤 yuborildi»")
         head = [f"🧹 <b>Vaucher yozuvlari tuzatildi</b> ({OFERTA_FIX_VERSION}): {len(changed)} ta izohdan oferta, «Ariza "
-                f"yuborish» tugmasi va skrinshot tavsifi haqidagi gap olib tashlandi; {len(reverted)} tasi «📝 boshqa» → «📤 yuborildi». Qolgan holatlar "
+                f"yuborish» tugmasi va skrinshot tavsifi haqidagi gap olib tashlandi; {moved}. Qolgan holatlar "
                 "(tasdiqlandi, rad etildi …) va boshqa maydonlar o'zgarmadi.",
                 f"Baza nusxasi: <code>{html.escape(str(backup))}</code>", ""]
         lines = []
@@ -831,8 +864,9 @@ class VoucherService:
                 when = f"{day.astimezone(self.tz):%d.%m}"
             except (TypeError, ValueError):
                 when = str(c["created_at"] or "")[:10]
-            line = (f"• {html.escape(c['name'] or '—')} ({html.escape(when)}): "
-                    f"«{html.escape(c['old_note'])}» → «{html.escape(c['note']) or '—'}»")
+            same = " ".join(str(c["old_note"]).split()) == c["note"]
+            line = (f"• {html.escape(c['name'] or '—')} ({html.escape(when)}): «{html.escape(c['old_note'])}»"
+                    + ("" if same else f" → «{html.escape(c['note']) or '—'}»"))
             if c["status"] != c["old_status"]:
                 line += f" · {status_text(c['old_status'])} → {status_text(c['status'])}"
             lines.append(line)

@@ -80,7 +80,7 @@ def test_second_pass_after_v1211(tmp_path):
             sent = [m for m in env.session.of("SendMessage")[mark:] if m.chat_id == OWNER]
             assert len(sent) == 1
             text = html.unescape(sent[0].text)
-            assert f"({OFERTA_FIX_VERSION})" in text and OFERTA_FIX_VERSION == "v1.21.2"
+            assert f"({OFERTA_FIX_VERSION})" in text  # v1.21.2 dan keyingi versiyalarda ham shu ro'yxat
             assert "• Mirsodiqov Bahodir (05.11): «Tasdiqlash skrinshotda yo'q» → «—» · 📝 boshqa → 📤 yuborildi" in text
             assert "• Qo'shmanova Nurayyo (05.11): «Ariza formasi to'ldirilgan, lekin hokimda qoldi» → «Hokimda qoldi»" in text
             assert "Sobirov Akmal" not in text

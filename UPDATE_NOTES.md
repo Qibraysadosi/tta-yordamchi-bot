@@ -1,5 +1,5 @@
-🛠 v1.21.2 — Vaucher izohlari to'liq tozalandi, /yordam tuzatildi
-• «Tasdiqlash skrinshotda yo'q», «Tasdiqlanishi noma'lum», «Ariza formasi to'ldirilgan» kabi skrinshot tavsiflari ham izohga yozilmaydi — tasdiq rasmda bo'lmaydi, bu odatiy holat
-• Eski yozuvlar yana bir marta tuzatiladi: avval baza nusxasi, sababi faqat shu bo'lgan «📝 boshqa» → «📤 yuborildi», sizga ro'yxat keladi
-• Tasdiqlangan / rad etilganlarning holatiga tegilmaydi; haqiqiy muammo (hokimda qoldi, imzolanmagan, hujjat yo'q) izohda qoladi
-• /yordam: egasining matni Telegram chegarasidan (4096 belgi) uzun bo'lib kelmasdi — endi bo'laklab yuboriladi
+🛠 v1.21.3 — «Boshqa»da qolgan vaucher yozuvlari tuzatildi
+• «Ariza formasi skrinshoti: ma'lumotlar kiritilgan», «Ariza ma'lumotlari kiritilgan» kabi tavsiflar ham izohga yozilmaydi — bu odatiy holat
+• Siz tasdiqlagan yozuvlar: «Yuborilganligi ("Ariza yuborish") va manzil: …» → «📤 yuborildi» (manzil izohda qoladi), «Ish haqqi ko'rinmayapti deb otkaz qildi» → «❌ rad etildi»
+• Eski yozuvlar yana bir marta tuzatiladi: avval baza nusxasi, keyin sizga ro'yxat; boshqa holatlarga tegilmaydi, hech narsa o'chirilmaydi
+• «Ma'lumotlar noto'g'ri kiritilgan» kabi haqiqiy muammo izohda qoladi

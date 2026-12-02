@@ -461,3 +461,19 @@ a { color: var(--link); }
   pointer-events: none; transition: opacity 160ms, transform 160ms; z-index: 30; max-width: 90%; text-align: center;
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* --- v1.21: Instagram bo'limi --- */
+.choice.ig, .hero.ig { background: linear-gradient(135deg, #4a044e 0%, #a21caf 50%, #db2777 100%); }
+.hero.ig { box-shadow: 0 10px 24px -14px rgba(134, 25, 143, 0.75); }
+.hero.ig::after { background: radial-gradient(circle at 30% 30%, rgba(251, 146, 60, 0.45), rgba(251, 146, 60, 0) 70%); }
+.hero.ig .foot { justify-content: flex-start; gap: 24px; }
+.stat-tile[role="button"] { cursor: pointer; }
+.stat-tile[role="button"]:active { transform: scale(0.98); }
+.msg .ig-meta { display: block; font-size: 11px; opacity: 0.7; margin-bottom: 3px; }
+.ig-q { padding: 12px 14px; margin-top: 10px; }
+.ig-q-head { display: flex; align-items: center; gap: 8px; }
+.ig-q-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ig-q-text { margin: 10px 0 2px; font-size: 15px; white-space: pre-wrap; word-break: break-word; }
+.ig-q-ctx { margin-top: 8px; font-size: 13px; color: var(--hint); }
+.ig-q-ctx summary { cursor: pointer; color: var(--link); }
+.ig-q .btn { padding: 10px 12px; font-size: 15px; }

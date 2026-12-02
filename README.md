@@ -14,6 +14,7 @@ Claude API asosida ishlaydigan shaxsiy Telegram bot. Max tarifidagi oylik $100 A
 - **Kunlik tavsiya (💡 /tavsiya, v1.15):** har ish kuni 20:30 da eng kuchli model (Fable 5.2) kun natijalari, lidlar, operator izohlari, guruh yozishmalari, vaucher va vazifalarni ko'rib chiqib, sizga lichkada nimani yaxshilash kerakligini yozadi: reklama (qaysi kurs, hudud, yosh, soatni kuchaytirish, qaysi mavzuda reklama berish), call center (operatorlar ismi bilan), vaucher, vazifalar; operatorlarga uzatish uchun tayyor xabar — alohida. Batafsil — pastda «Kunlik tavsiya»
 - **Reklama nazorati (📣 /reklama, v1.16):** ish vaqtida odatdagidan uzoq lid tushmasa — sizga darrov xabar (reklama, forma yoki forma → Telegram ulanishini tekshirish uchun); Meta Ads ulansa — kunlik sarf, Meta lidlari, guruhga tushganlar, «keladi» va vaucher narxi, kampaniyalar, rad etilgan reklama va kabinet muammolari haqida ogohlantirish; kundalik va kunlik tavsiyada reklama tahlili; v1.20 dan kesimlar — qaysi yosh, jins, hudud, platforma, joylashuv (Reels, Stories) va soatda lid arzon (`/reklama kesim`). Faqat sizga ko'rinadi. Batafsil — pastda «Reklama nazorati»
 - **Qayta qo'ng'iroq va lid → vaucher (🔁 /qayta, v1.17):** operator «ertaga 15:00 da qilaman» deb yozsa yoki 🆒 / 🤔 qo'ysa, lid navbatga tushadi va vaqti kelganda bot o'sha operatorga lichkada eslatadi; kunlik hisobotda «🔁 Qayta qo'ng'iroq: 9/12 bajarildi», kundalikda — kim qilmagani. Vaucherga yuborilgan odam lidlar guruhidagi lidi bilan F.I.Sh. bo'yicha bog'lanadi: qaysi lid vaucherga yetdi va lidga kim qo'ng'iroq qilgan edi (/vaucher, AI, Excel «Vaucher» ustuni)
+- **Instagram (📷 /instagram, v1.21):** alohida ishlaydigan Instagram DM botining ma'lumoti TTA Yordamchi ichida — avto-javob holati, suhbatlar, bot bilmagan savollar, javob kutayotgan mijozlar, Instagram lidlari; Mini App'dan savolga javob, mijozga yozish, lid holati, avto-javobni to'xtatish; kundalik va kunlik tavsiyada Instagram bloki. Faqat sizga. Batafsil — pastda «Instagram»
 - **Ish qoidalari — «eslab qol» (📌 /qoidalar, v1.19):** botga «eslab qol: …» yoki «yodda tut: …» deb yozasiz — qoida saqlanadi va botdagi hamma AI'ga (suhbat, rahbar savollari, vaucher o'qish, kunlik tavsiya, izohlar tahlili, tarjima) yetib boradi: ish tartibini kodni o'zgartirmasdan o'rgatasiz. Qo'shish faqat sizga; ro'yxat va o'chirish — /qoidalar yoki Mini App → Admin panel
 - **sertifikat.mehnat.uz bilan solishtirish (🔎 /solishtir, v1.18):** tizimdan yuklangan Excel'ni (yoki ro'yxat rasmini) botga tashlaysiz — bot har odamni vaucher guruhi va lidlar bilan JSHSHIR / F.I.Sh. bo'yicha solishtiradi: kim biziki, kim yubordi, lidga kim qo'ng'iroq qilgan, tizimdagi holati; holatlar bazada yangilanadi, natija — Excel
 - **Vaucherlar (📄 /vaucher, v1.14):** botni vaucher guruhiga qo'shasiz — xodimlar kimni vaucherga yuborganini yozadi va rasm tashlaydi, AI har xabar va rasmni o'qib ro'yxat qiladi (F.I.Sh., telefon, kurs, tuman, mahalla, JSHSHIR / pasport, holati); kunlik hisobotda «📄 Vaucher: N ta», kim nechta yubordi. Eski xabarlar — Telegram Desktop eksporti (ZIP). Batafsil — pastda «Vaucherlar»
@@ -92,6 +93,7 @@ Bot fayl yaratganda javob ostida «📎 1» (yuborilgan fayllar soni) ko'rinadi.
 | `/solishtir` (`/compare`) | sertifikat.mehnat.uz ro'yxati bilan solishtirish: keyin Excel (yoki ro'yxat rasmi) yuboriladi — kim biziki, kim yubordi, tizimdagi holati; natija Excel'da (faqat egasi) |
 | `/qayta` (`/callbacks`) | Qayta qo'ng'iroq navbati: vaqti o'tganlar (operator bo'yicha), bugungi va keyingi kunlarga rejalanganlar, so'nggi 7 kunda nechtasi bajarildi |
 | `/reklama` (`/ads`) | Reklama nazorati: lid oqimi holati; Meta Ads ulangan bo'lsa — bugun, kecha, 7 va 30 kun sarf, lid / «keladi» / vaucher narxi, kampaniyalar, «Kimga arzon» (kesimlar), muammoli reklamalar. `/reklama kesim` — yosh, jins, hudud, platforma, joylashuv, qurilma va soat bo'yicha sarf va lid narxi (7 kun; `/reklama kesim 30` — 30 kun). `/reklama o'chir` / `yoq` — ogohlantirishlar |
+| `/instagram` (`/ig`) | Instagram boti: avto-javob holati, so'nggi 24 soat (suhbatlar, lidlar, bot va operator javoblari), bot bilmagan savollar, javob kutayotgan mijozlar; «❓ Savollar», «⏳ Javobsizlar», «📋 Lidlar» tugmalari va Mini App'dagi Instagram bo'limi |
 
 ## Mini App (Telegram ichidagi ilova)
 
@@ -274,6 +276,24 @@ Meta kunlari — kalendar kunlar, reklama kabineti vaqti bilan (kabinet vaqti bo
 
 Ixtiyoriy: `META_APP_SECRET` — ilova sozlamasida «Require App Secret» yoqilgan bo'lsa (ilovaning App Secret'i); `META_API_VERSION` — Graph API versiyasi (standart `v26.0`, eskirsa yangisini yozing). Token faqat serverdagi `.env` da turadi — botga yoki chatga yozmang. Xato bo'lsa (token eskirgan, ruxsat yetmaydi, kabinet topilmadi) bot sizga sutkada bir marta aytadi; `.env` dagi yozuv noto'g'ri bo'lsa bot ishlayveradi, `/reklama` sababini ko'rsatadi.
 
+## Instagram
+
+Instagram DM boti (@talim_akademiyasi uchun alohida xizmat — o'z konteynerida, o'z Telegram boti bilan) mijozlarga javob beradi, lid yig'adi va bilmagan savolini sizga beradi. v1.21 dan uning ma'lumoti va asosiy amallari TTA Yordamchi ichida ham — faqat sizga:
+
+- `/instagram` (`/ig`) — avto-javob yoqiqmi, so'nggi 24 soat: suhbatlar (yangilari), mijoz xabarlari, bot va operator javoblari, lidlar, kommentlar; bot bilmagan savollar (❓) va javob kutayotgan mijozlar; Instagram lidlarining 30 kunlik holatlari. Tugmalar: «❓ Savollar», «⏳ Javobsizlar», «📋 Lidlar» (telefonlari bilan).
+- **Mini App → Instagram** (bo'limlar tanlovida uchinchi karta): Umumiy (24 soat, 14 kunlik dinamika, lid holatlari, avto-javob tumbleri), Suhbatlar (javob kutayotganlar / hammasi → yozishma → mijozga yozish; operator yozsa bot shu suhbatda bir necha soat jim turadi, «qaytarish» bilan qaytadi), Savollar (javobingiz mijozga ketadi va bot uni eslab qoladi; «Operatorga» yoki o'tkazib yuborish), Lidlar (so'nggi 100 ta, holatni belgilash — Instagram guruhidagi kartochkada ham yangilanadi).
+- **Kundalik** (20:00) — «📷 Instagram» bloki: bugun va 7 kun, ochiq savollar va javob kutayotganlar, lid holatlari. **Kunlik tavsiya** Instagram'dagi savollar va lidlarni ham ko'radi (mijozlar ismi va telefoni AI'ga yuborilmaydi).
+- **AI'dan so'rang:** «Instagram'da bugun nechta lid?», «kim javob kutyapti?», «bot nimalarni bilmadi?», «@malika_01 bilan yozishmani ko'rsat».
+
+Instagram lidlari call center lidlar guruhiga emas, alohida Instagram guruhiga tushadi va Instagram boti tugmalari bilan belgilanadi — shuning uchun call center hisobotidagi sonlarga qo'shilmaydi, alohida blok bo'lib turadi.
+
+**Ulash** — serverdagi TTA Yordamchi `.env` iga yozing va konteynerni qayta yarating (`docker compose up -d --force-recreate`):
+```
+INSTABOT_URL=https://bepulkurs.uz/instabot
+INSTABOT_KEY=<Instagram botining .env idagi TRAINER_WEB_KEY qiymati>
+```
+Kalit faqat `.env` da turadi (so'rov sarlavhasida yuboriladi). `/instagram` da akkaunt nomi chiqsa — ulandi; Instagram boti o'chiq bo'lsa yoki kalit mos kelmasa, bot sababini aytadi.
+
 ## AI'dan hisobot so'rash
 
 Hisobot ma'lumotini AI o'zi o'qiydi — savolni oddiy so'z bilan yozasiz:
@@ -285,6 +305,7 @@ Hisobot ma'lumotini AI o'zi o'qiydi — savolni oddiy so'z bilan yozasiz:
 - «Qaysi kurs va tumandan lid ko'p?» · «Qaysi soatda lid ko'p tushadi?» · «Operatorlar lidga necha daqiqada qo'ng'iroq qiladi?» (v1.13)
 - «Bu hafta kimlarni vaucherga yubordik?» · «Malika nechta odamni vaucherga yubordi?» · «Kimlar rad etildi?» (v1.14)
 - «Bugun qayta qo'ng'iroqlar bajarildimi?» · «Vaucherga yuborilganlarning nechtasi lid edi, kim qo'ng'iroq qilgan?» (v1.17)
+- «Instagram'da bugun nechta lid tushdi?» · «Instagram'da kim javob kutyapti?» · «Bot qaysi savollarga javob bera olmadi?» (v1.21, faqat siz)
 - «Rahbarlar guruhida bugun nima deyishdi?» · «Malika kecha guruhda nima yozdi?» · «Bu oy qancha xarajat bo'ldi, kim ko'p ishlatdi?» · «Hisobot soat nechada ketadi?» (v1.13, faqat siz)
 
 **Siz (egasi)** — botdagi oddiy suhbatda, `/model` da tanlangan model bilan (standart Opus 5.5); to'liq ma'lumot: ismlar, telefonlar, kim qo'ng'iroq qildi, izohlar, havolalar. Raqamlar kunlik hisobot qoidasida: «bugun» — joriy hisobot davri (masalan, kecha 19:00 → bugun 19:00), bir davrda bitta lid bir operatorga bir marta sanaladi; aniq sana yoki soat bo'yicha so'rasangiz («5-noyabrda», «kecha kechqurun») — kalendar kun (00:00–24:00), javobda qaysi biri ekani aytiladi. Javobni Word yoki Excel qilib berishni ham so'rash mumkin.

@@ -97,6 +97,7 @@ OWNER_COMMANDS = COMMANDS + [
     BotCommand(command="vaucher", description="📄 Vaucherga yuborilganlar, eski xabarlarni yuklash"),
     BotCommand(command="tavsiya", description="💡 Kunlik AI tavsiya: nimani yaxshilash kerak"),
     BotCommand(command="reklama", description="📣 Reklama nazorati: Meta Ads, lid oqimi"),
+    BotCommand(command="instagram", description="📷 Instagram boti: savollar, suhbatlar, lidlar"),
     BotCommand(command="qayta", description="🔁 Qayta qo'ng'iroq navbati"),
     BotCommand(command="solishtir", description="🔎 sertifikat.mehnat.uz ro'yxati bilan solishtirish"),
     BotCommand(command="qoidalar", description="📌 Ish qoidalari — hamma AI amal qiladi"),
@@ -191,6 +192,8 @@ ADMIN_HELP = (
     "📣 /reklama — reklama nazorati: Meta Ads sarfi, lid, «keladi» va vaucher narxi, kampaniyalar, rad etilgan "
     "reklamalar; ish vaqtida lid kelmay qolsa — darrov xabar. «/reklama kesim» — yosh, jins, hudud, platforma, "
     "joylashuv va soat bo'yicha lid narxi; «/reklama o'chir» — ogohlantirishlarsiz\n"
+    "📷 /instagram (/ig) — Instagram DM boti: avto-javob holati, so'nggi 24 soat, bot bilmagan savollar, javob kutayotgan "
+    "mijozlar, Instagram lidlari; javob berish, mijozga yozish, lid holati, avto-javobni to'xtatish — Mini App → Instagram\n"
     "🔁 /qayta — qayta qo'ng'iroq navbati: operator «ertaga qilaman» deb yozgan yoki 🆒 / 🤔 qo'ygan lidlar; vaqti "
     "kelganda bot operatorga eslatadi, hisobotda «9/12 bajarildi»\n"
     "🔎 /solishtir — sertifikat.mehnat.uz'dan yuklangan Excel (yoki ro'yxat rasmi) bilan solishtirish: kim biziki "

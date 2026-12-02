@@ -143,16 +143,28 @@
     }
     return reportModule || null;
   }
+  let instaModule = null;  // v1.21: Instagram bo'limi (faqat egasi, Instagram boti ulangan bo'lsa)
+  function insta() {
+    if (instaModule === null) {
+      instaModule = window.TTAInsta ? window.TTAInsta({
+        api, esc, row, toggleRow, chev, emptyState, skeleton, openSheet, closeSheet, toast, notify, guard, state,
+        rerender: () => render(), seq: () => renderSeq,
+      }) : false;
+    }
+    return instaModule || null;
+  }
   function access() { return (state.me && state.me.access) || { ai: true, report: false }; }
-  function bothSections() { const a = access(); return a.ai && a.report && !!report(); }
+  function sectionCount() { const a = access(); return (a.ai ? 1 : 0) + (a.report && report() ? 1 : 0) + (a.instagram && insta() ? 1 : 0); }
+  function bothSections() { return sectionCount() > 1; }  // bir nechta bo'lim — tanlov ekrani va «Bo'limlar» tugmasi
   function reportTabs() { const r = report(); return r ? r.tabs : []; }
+  function instaTabs() { const m = access().instagram ? insta() : null; return m ? m.tabs : []; }
   const visible = (list) => list.filter((t) => !t.owner || (state.me && state.me.user.is_owner));
   function startParam() {
     try { return (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || ''; } catch (e) { return ''; }
   }
   function renderTabs() {
     if (!state.me || state.route === 'choose') { $tabs.innerHTML = ''; return; }
-    const list = visible(state.section === 'report' ? reportTabs() : TABS);
+    const list = visible(state.section === 'report' ? reportTabs() : state.section === 'ig' ? instaTabs() : TABS);
     if (bothSections()) list.push({ id: 'choose', label: 'Bo\'limlar', icon: 'grid' });
     $tabs.innerHTML = list.map((t) =>
       '<button class="tab' + (state.route === t.id ? ' active' : '') + '" data-tab="' + t.id + '" aria-label="' + t.label + '">' + icon(t.icon) + '<span>' + t.label + '</span></button>'
@@ -172,6 +184,7 @@
     if (m && a.report && report()) return ['r-today', m[1] ? m[1] + '-' + m[2] + '-' + m[3] : null];
     if (sp === 'vazifalar' && a.report && report()) return ['r-tasks', null];
     if (sp === 'arxiv' && a.report && report()) return ['r-arch', null];
+    if (sp === 'instagram' && a.instagram && insta()) return ['ig-home', null];
     if (bothSections()) return ['choose', null];
     if (a.report && !a.ai && report()) return ['r-today', null];
     return ['home', null];
@@ -185,7 +198,8 @@
     state.launched = true;
     const ok = route === 'choose' ? bothSections()
       : visible(TABS).some((t) => t.id === route) ? a.ai
-      : visible(reportTabs()).some((t) => t.id === route) ? a.report : false;
+      : visible(reportTabs()).some((t) => t.id === route) ? a.report
+      : instaTabs().some((t) => t.id === route) ? !!a.instagram : false;
     if (!ok) {
       [route, param] = defaultRoute(first);
       // ochilishdagi tgWebApp... yoki noma'lum manzil o'rniga — tanlangan ekran (hashchange'siz).
@@ -197,7 +211,8 @@
     }
     state.route = route;
     state.param = param;
-    state.section = route === 'choose' ? null : reportTabs().some((t) => t.id === route) ? 'report' : 'ai';
+    state.section = route === 'choose' ? null : reportTabs().some((t) => t.id === route) ? 'report'
+      : instaTabs().some((t) => t.id === route) ? 'ig' : 'ai';
   }
   // Har render o'z raqamini oladi: kechikkan javob yangi ekran ustiga chizilmaydi
   let renderSeq = 0;
@@ -227,6 +242,7 @@
     let fn;
     if (state.route === 'choose') fn = renderChooser;
     else if (state.section === 'report') fn = report().render[state.route];
+    else if (state.section === 'ig') fn = insta().render[state.route];
     else fn = { home: renderHome, history: state.param ? renderConversation : renderHistory, files: renderFiles, stats: renderStats, admin: renderAdmin }[state.route];
     try {
       await fn(live);
@@ -277,7 +293,17 @@
       '<span class="body"><b>AI yordamchi</b><span>Savol-javob, fayllar, suhbatlar tarixi va xarajat</span><span class="meta">' + aiMeta + '</span></span>' + chev() + '</button>' +
       '<button class="choice report" data-action="go" data-to="r-today"><span class="choice-ic">' + icon('chart') + '</span>' +
       '<span class="body"><b>Hisobotlar</b><span>Call center natijalari, vazifalar, operatorlar va sozlamalar</span><span class="meta">' + reportMeta + '</span></span>' + chev() + '</button>' +
+      instaChoice(me) +
       '</div><p class="note" style="text-align:center">Bo\'limni tanlang · keyin pastdagi «Bo\'limlar» tugmasi bilan almashtirasiz</p>';
+  }
+
+  function instaChoice(me) {  // v1.21
+    if (!access().instagram || !insta()) return '';
+    const g = me.instagram || {};
+    const meta = g.error ? '<i>' + esc(g.error) + '</i>' : (g.paused ? '<i>⏸ avto-javob to\'xtatilgan</i>' : '<i>▶️ avto-javob yoqiq</i>') +
+      (g.questions ? '<i>❓ ' + g.questions + ' ta savol</i>' : '') + (g.leads_24h ? '<i>' + g.leads_24h + ' ta lid (24 soat)</i>' : '');
+    return '<button class="choice ig" data-action="go" data-to="ig-home"><span class="choice-ic">' + icon('camera') + '</span>' +
+      '<span class="body"><b>Instagram</b><span>DM bot: savollar, suhbatlar, lidlar va avto-javob</span><span class="meta">' + meta + '</span></span>' + chev() + '</button>';
   }
 
   // ------------------------------------------------------------ BOSH SAHIFA
@@ -629,7 +655,9 @@
     if (actions[action]) actions[action]();
     else {
       const r = report();
-      if (r && r.actions[action]) r.actions[action](el);
+      const m = action.startsWith('ig-') ? insta() : null;
+      if (m && m.actions[action]) m.actions[action](el);
+      else if (r && r.actions[action]) r.actions[action](el);
     }
   });
   document.addEventListener('change', (e) => {
@@ -638,6 +666,10 @@
       haptic('light');
       const r = report();
       if (r) r.change(t);
+    } else if (t.dataset.igtoggle) {
+      haptic('light');
+      const m = insta();
+      if (m) m.change(t);
     } else if (t.dataset.toggle) {
       haptic('light');
       guard(async () => {
@@ -677,6 +709,9 @@
       guard(async () => { await api('api/templates', { method: 'POST', body: { name: fd.get('name'), text: fd.get('text') } }); closeSheet(); toast('Shablon saqlandi'); render(); });
     } else if (kind === 'password') {
       guard(async () => { await api('api/admin/password', { method: 'POST', body: { password: fd.get('password') } }); closeSheet(); notify('success'); toast('Parol o\'rnatildi'); render(); });
+    } else if (kind.startsWith('ig-')) {
+      const m = insta();
+      if (m && m.forms[kind]) m.forms[kind](fd);
     } else {
       const r = report();
       if (r && r.forms[kind]) r.forms[kind](fd);

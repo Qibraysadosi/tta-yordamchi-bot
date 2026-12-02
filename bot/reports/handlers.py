@@ -1006,6 +1006,58 @@ async def cmd_ads(message: Message, command: CommandObject, bot: Bot, ctx) -> No
         await message.answer(part, parse_mode=ParseMode.HTML)
 
 
+# ---------------------------------------------------------------------- v1.21: Instagram boti
+IG_LISTS = ("q", "u", "l")  # savollar, javob kutayotganlar, lidlar
+
+
+def _ig_keyboard(service: ReportService) -> InlineKeyboardMarkup:
+    rows = [[InlineKeyboardButton(text="❓ Savollar", callback_data="ig:q"),
+             InlineKeyboardButton(text="⏳ Javobsizlar", callback_data="ig:u"),
+             InlineKeyboardButton(text="📋 Lidlar", callback_data="ig:l")]]
+    app = service.app_button("instagram", "📱 Instagram bo'limi")
+    if app is not None:
+        rows.append([app])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def cmd_instagram(message: Message, bot: Bot, ctx) -> None:
+    """/instagram (/ig) — Instagram boti: avto-javob holati, so'nggi 24 soat, savollar, javob kutayotganlar."""
+    service = _service(ctx)
+    if service is None:
+        return
+    user = message.from_user
+    if user is None or not ctx.is_owner(user.id):
+        await message.answer("Bu buyruq faqat bot egasi uchun.")
+        return
+    ig = service.instagram
+    status = await message.answer("📷 Instagram ma'lumoti olinmoqda…") if ig.connected else None
+    text = await ig.overview_text(service.now())
+    if status is not None:
+        with contextlib.suppress(TelegramAPIError):
+            await status.delete()
+    parts = split_message(text)
+    for i, part in enumerate(parts):
+        markup = _ig_keyboard(service) if ig.connected and i == len(parts) - 1 else None
+        await message.answer(part, parse_mode=ParseMode.HTML, reply_markup=markup)
+
+
+async def cb_instagram(callback: CallbackQuery, bot: Bot, ctx) -> None:
+    """/instagram tugmalari: ig:q — savollar, ig:u — javob kutayotganlar, ig:l — so'nggi lidlar."""
+    service = _service(ctx)
+    if service is None or not ctx.is_owner(callback.from_user.id):
+        await callback.answer("⛔ Faqat bot egasi uchun", show_alert=True)
+        return
+    kind = (callback.data or "").partition(":")[2]
+    if kind not in IG_LISTS:
+        await callback.answer()
+        return
+    await callback.answer()
+    text = await service.instagram.list_text(kind, service.now())
+    chat_id = callback.message.chat.id if callback.message is not None else callback.from_user.id
+    for part in split_message(text):
+        await bot.send_message(chat_id, part, parse_mode=ParseMode.HTML)
+
+
 # ---------------------------------------------------------------------- v1.17: qayta qo'ng'iroq navbati
 async def cmd_callbacks(message: Message, bot: Bot, ctx) -> None:
     """/qayta — vaqti o'tgan va bugungi qayta qo'ng'iroqlar (operatorlar bo'yicha)."""
@@ -1040,6 +1092,7 @@ def build_router() -> Router:
     router.message.register(cmd_voucher, Command("vaucher", "voucher", "vaucherlar"), private)
     router.message.register(cmd_advice, Command("tavsiya", "advice", "maslahat"), private)
     router.message.register(cmd_ads, Command("reklama", "ads"), private)
+    router.message.register(cmd_instagram, Command("instagram", "ig"), private)
     router.message.register(cmd_callbacks, Command("qayta", "callbacks"), private)
     router.message.register(cmd_compare, Command("solishtir", "compare", "sertifikat"), private)
     router.message.register(on_voucher_export, private, is_voucher_export)
@@ -1057,4 +1110,5 @@ def build_router() -> Router:
     router.callback_query.register(cb_excel, F.data.startswith("xl:"))
     router.callback_query.register(cb_staff_contact, F.data.startswith("sc:"))
     router.callback_query.register(cb_advice, F.data.startswith("adv:"))
+    router.callback_query.register(cb_instagram, F.data.startswith("ig:"))
     return router

@@ -67,6 +67,7 @@ from .vouchers import VoucherService, reply_id
 from .followups import FollowupService
 from .certs import CertService
 from .watch import LeadWatch
+from .instagram import InstagramService
 
 if TYPE_CHECKING:
     from ..handlers import AppContext
@@ -189,6 +190,7 @@ class ReportService:
         self.certs = CertService(self)  # v1.18: sertifikat.mehnat.uz ro'yxati bilan solishtirish (/solishtir)
         self.advisor = AdvisorService(self)  # v1.15: kunlik AI tavsiya (egasiga)
         self.ads = AdsService(self)  # v1.16: Meta Ads — sarf, natija, muammolar (egasiga)
+        self.instagram = InstagramService(self)  # v1.21: TTA Instagram boti — suhbatlar, lidlar, savollar (egasiga)
         self.watch = LeadWatch(self)  # v1.16: lid oqimi to'xtasa — ogohlantirish
         self.followups = FollowupService(self)  # v1.17: qayta qo'ng'iroq navbati
         self.leader_memory = LeaderMemory()  # v1.10: rahbarlarning AI'ga savollari (qisqa xotira, kunlik chegara)

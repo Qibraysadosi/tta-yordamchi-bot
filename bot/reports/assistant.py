@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
+from ..instabot import InstabotError
 from ..meta_ads import MetaAdsError
 from ..prompt import WEEKDAYS, uz_date
 from . import insights, vouchers
@@ -44,11 +45,11 @@ if TYPE_CHECKING:
 
 BASE_TOOLS = ("report_stats", "report_leads", "task_status")
 SHARED_TOOLS = BASE_TOOLS + ("report_breakdown", "report_send", "voucher_list")  # egasi va rahbar
-OWNER_TOOLS = ("bot_status", "group_messages", "ads_stats")  # v1.13–1.16: faqat egasi
+OWNER_TOOLS = ("bot_status", "group_messages", "ads_stats", "instagram_info")  # v1.13–1.21: faqat egasi
 TOOL_NAMES = SHARED_TOOLS + OWNER_TOOLS
 STATUS_TEXT = {"report_send": "📤 Hisobot tayyorlanmoqda…", "bot_status": "⚙️ Bot holati tekshirilmoqda…",
                "group_messages": "💬 Guruh yozishmalari o'qilmoqda…", "voucher_list": "📄 Vaucherlar o'qilmoqda…",
-               "ads_stats": "📣 Reklama ma'lumoti olinmoqda…"}
+               "ads_stats": "📣 Reklama ma'lumoti olinmoqda…", "instagram_info": "📷 Instagram ma'lumoti olinmoqda…"}
 PERIODS = ("today", "yesterday", "this_week", "last_week", "this_month", "last_month", "day", "range")
 LEADS_LIMIT, LEADS_MAX = 30, 100
 TASKS_LIMIT, TASKS_MAX = 20, 100
@@ -78,7 +79,8 @@ OWNER_GUIDE = """Bot va guruhlar (faqat egasi uchun):
 - Guruhlarda kim nima yozgani («rahbarlar guruhida bugun nima deyishdi?», «Malika kecha nima yozdi?», «kim narx haqida so'radi?») — group_messages. Avval qisqa xulosa, keyin muhim xabarlar vaqti va muallifi bilan. Botning o'z sozlamalarini o'zgartira olmaysan — buning uchun buyruqlar va Mini App bor.
 - Kunlik tavsiya: bot har ish kuni kechqurun egasiga «💡 Kunlik tavsiya» yuboradi (kuchli model kun ma'lumotlarini alohida tahlil qiladi; /tavsiya). Egasi unga javob (reply) yozsa, matni [Iqtibos] ichida keladi — shu asosda davom et, raqamlarni vositalar bilan tekshir. Oldingi tavsiyalar matni — bot_status (section=advice).
 - Reklama (Meta Ads): sarf, lid narxi, «keladi» va vaucher narxi, kampaniya / ad set / reklama bo'yicha, rad etilgan reklamalar — ads_stats. Narxni Meta lidi bo'yicha emas, asosiy natija va vaucher bo'yicha ham ko'rsat. «Qaysi yosh / jins / hudud / platforma / joylashuv (Reels, Stories) / soatda lid arzon?» — ads_stats breakdown bilan (level=account); kesim faqat Meta lidlari bo'yicha, 3 tadan kam lidli kesimdan xulosa qilma. Meta ulanmagan bo'lsa — xato matnidagi yo'l bilan qanday ulashni qisqa ayt.
-- sertifikat.mehnat.uz ro'yxati (Excel yoki rasm) bilan «qaysilari biziki?» — buni /solishtir buyrug'i aniq qiladi: egasi /solishtir yozib, ro'yxatni yuboradi; bot har odamni vaucher guruhi va lidlar bilan JSHSHIR / F.I.Sh. bo'yicha solishtirib, Excel qaytaradi va holatlarni bazada yangilaydi. Shunday ro'yxat chatga yuborilsa — shu buyruqni taklif qil, o'zing taxmin bilan solishtirma."""
+- sertifikat.mehnat.uz ro'yxati (Excel yoki rasm) bilan «qaysilari biziki?» — buni /solishtir buyrug'i aniq qiladi: egasi /solishtir yozib, ro'yxatni yuboradi; bot har odamni vaucher guruhi va lidlar bilan JSHSHIR / F.I.Sh. bo'yicha solishtirib, Excel qaytaradi va holatlarni bazada yangilaydi. Shunday ro'yxat chatga yuborilsa — shu buyruqni taklif qil, o'zing taxmin bilan solishtirma.
+- Instagram (DM boti, alohida xizmat): suhbatlar, javob kutayotgan mijozlar, Instagram lidlari va holatlari, bot bilmagan savollar (❓), kunlik dinamika, bitta mijoz bilan yozishma — instagram_info (section bilan). Instagram lidlari call center lidlar guruhida yo'q — report_stats / report_leads ularni ko'rmaydi. Mijozga yozish, savolga javob, lid holati, avto-javobni to'xtatish — Mini App → Instagram yoki /instagram; sen faqat o'qiysan."""
 
 LEADER_PROMPT = """Sen TTA o'quv markazining call center hisobotlari va vazifalari bo'yicha yordamchisan. Rahbar bilan gaplashyapsan.
 Bugungi sana: {sana}.
@@ -326,13 +328,13 @@ class ReportTools:
         handlers = {"report_stats": self.stats, "report_leads": self.leads, "task_status": self.tasks,
                     "report_breakdown": self.breakdown, "report_send": self.send, "bot_status": self.bot_status,
                     "group_messages": self.group_messages, "voucher_list": self.voucher_list,
-                    "ads_stats": self.ads_stats}
+                    "ads_stats": self.ads_stats, "instagram_info": self.instagram_info}
         handler = handlers.get(name) if name in self.names else None
         if handler is None:
             raise ReportToolError(f"Noma'lum vosita: {name}")
         try:
             data = await handler(args)
-        except (ReportToolError, InsightError, vouchers.VoucherError, MetaAdsError) as exc:
+        except (ReportToolError, InsightError, vouchers.VoucherError, MetaAdsError, InstabotError) as exc:
             data = {"error": str(exc)}
         return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 
@@ -637,6 +639,9 @@ class ReportTools:
     async def ads_stats(self, args: dict) -> dict:
         await self.reports.ensure()
         return await self.reports.ads.stats(args, self.clock())
+
+    async def instagram_info(self, args: dict) -> dict:  # v1.21
+        return await self.reports.instagram.stats(args, self.clock())
 
     async def group_messages(self, args: dict) -> dict:
         reports = self.reports

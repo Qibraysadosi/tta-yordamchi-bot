@@ -46,6 +46,7 @@ from .modes import MODES
 from .reports.analysis import USAGE_NAME as REPORT_USAGE_NAME
 from .reports.analysis import USAGE_UID as REPORT_USAGE_UID
 from .reports.api import ReportAPI
+from .reports.igapi import InstagramAPI
 from .rules import RULES_LIMIT
 from .updater import UpdateError
 
@@ -64,6 +65,8 @@ USER = web.RequestKey("user", dict) if hasattr(web, "RequestKey") else "user"  #
 # Bo'limlarga kirish: {"ai": a'zo yoki egasi, "report": rahbar yoki egasi, "owner": egasi}
 ACCESS = web.RequestKey("access", dict) if hasattr(web, "RequestKey") else "access"  # type: ignore[assignment]
 REPORT_PREFIX = "/api/report"
+IG_PREFIX = "/api/ig"  # v1.21: Instagram bo'limi — faqat egasi
+IG_INFO_TIMEOUT = 4.0  # /api/me Instagram boti sekin javob bersa ham tez ochilsin
 # Rahbar ham bajara oladigan yagona amal: Excel faylni o'zining chatiga olish (telefonlari yashirilgan nusxa)
 LEADER_POST = re.compile(r"^/api/report/archive/[^/]+/send$")
 
@@ -177,6 +180,7 @@ class WebApp:
         self.tz = ZoneInfo(ctx.settings.timezone)
         self._tasks: set[asyncio.Task] = set()  # /api/ask fon vazifalari (GC yig'ib olmasin)
         self.reports = ReportAPI(ctx, bot, UID, USER, ACCESS) if ctx.reports is not None else None
+        self.instagram = InstagramAPI(ctx.reports) if ctx.reports is not None else None
         self.app = web.Application(client_max_size=2 * 1024 * 1024, middlewares=[self.auth_middleware])
         self._routes()
 
@@ -210,6 +214,8 @@ class WebApp:
         add("DELETE", "/api/admin/rules/{rule_id}", self.admin_rule_delete)
         if self.reports is not None:
             self.reports.routes(add)
+        if self.instagram is not None:
+            self.instagram.routes(add)
         add("GET", "/files/{file_id}/download", self.download)
         self.app.router.add_static("/static", STATIC_DIR, show_index=False)
 
@@ -243,6 +249,8 @@ class WebApp:
         path = request.path
         if path.startswith("/api/admin") and not owner:
             return _error("Faqat bot egasi uchun.", 403, "forbidden")
+        if path.startswith(IG_PREFIX) and not owner:
+            return _error("Instagram bo'limi faqat bot egasi uchun.", 403, "forbidden")
         if path.startswith(REPORT_PREFIX):
             if not report:
                 return _error("Hisobotlar bo'limi siz uchun yopiq.", 403, "forbidden")
@@ -300,12 +308,28 @@ class WebApp:
             log.exception("Hisobot ko'rsatkichlarini hisoblashda xato")
             return None
 
+    async def _instagram_info(self) -> dict | None:
+        """v1.21: tanlov ekrani uchun Instagram boti holati (faqat egasi; ulanmagan bo'lsa — None)."""
+        service = self.ctx.reports
+        if service is None or not service.instagram.connected:
+            return None
+        try:
+            return await asyncio.wait_for(service.instagram.info(), IG_INFO_TIMEOUT)
+        except asyncio.TimeoutError:
+            return {"connected": True, "error": "Instagram boti hozir javob bermayapti"}
+        except Exception:  # noqa: BLE001 — bosh ekran Instagram xatosi tufayli ochilmay qolmasin
+            log.exception("Instagram holatini olishda xato")
+            return None
+
     async def me(self, request: web.Request) -> web.Response:
         uid: int = request[UID]
         user: dict = request[USER]
         access: dict = request[ACCESS]
         ctx = self.ctx
+        instagram = await self._instagram_info() if access["owner"] else None  # v1.21
         access_payload = {"ai": access["ai"], "report": access["report"]}
+        if instagram is not None:
+            access_payload["instagram"] = True
         user_payload = {
             "id": uid, "name": user.get("first_name") or user.get("username") or "Foydalanuvchi",
             "username": user.get("username"), "is_owner": ctx.is_owner(uid),
@@ -331,6 +355,7 @@ class WebApp:
             "user": user_payload,
             "access": access_payload,
             "report": report_glance,
+            "instagram": instagram,
             "version": ctx.updater.version if ctx.updater else None,
             "settings": settings,
             "models": [{"id": AUTO_MODEL, "label": "Avto", "note": "savolga qarab arzon yoki kuchli model"}]

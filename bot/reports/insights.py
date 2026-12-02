@@ -130,7 +130,7 @@ def shared_specs(period_props: dict, *, masked: bool) -> list[dict]:
 
 
 def owner_specs(period_props: dict) -> list[dict]:
-    """Faqat egasi uchun: bot_status, group_messages, ads_stats."""
+    """Faqat egasi uchun: bot_status, group_messages, ads_stats, instagram_info."""
     no_calendar = {k: v for k, v in period_props.items() if k != "calendar"}
     return [
         {
@@ -186,6 +186,28 @@ def owner_specs(period_props: dict) -> list[dict]:
                                              "Facebook, placement — joylashuv (Reels, Stories, lenta), device — "
                                              "qurilma, hour — soat (kabinet vaqti)"},
                 "by_day": {"type": "boolean", "description": "Har kun bo'yicha alohida qatorlar"},
+                "limit": {"type": "integer", "description": "Nechta qator (standart 20, ko'pi bilan 100)"},
+            }},
+        },
+        {
+            "name": "instagram_info",
+            "description": (
+                "Instagram DM boti (v1.21, alohida xizmat): overview — holat (avto-javob yoqiqmi), so'nggi 24 soat "
+                "(suhbatlar, mijoz xabarlari, bot va operator javoblari, lidlar, kommentlar), lid holatlari (30 kun), "
+                "ogohlantirishlar; daily — kunlik dinamika (days kun); leads — telefon qoldirgan Instagram lidlari "
+                "(ismi, telefoni, kursi, tumani, holati, kim belgilagani; status / search bilan saralash); "
+                "conversations — so'nggi suhbatlar; unanswered — javob kutayotgan mijozlar; conversation — bitta "
+                "mijoz bilan yozishma (user: @username yoki ID); questions — bot bilmagan ochiq savollar (❓). Instagram "
+                "lidlari call center lidlar guruhida yo'q. Faqat o'qiydi."
+            ),
+            "input_schema": {"type": "object", "properties": {
+                "section": {"type": "string", "enum": ["overview", "daily", "leads", "conversations", "unanswered",
+                                                       "conversation", "questions"],
+                            "description": "Qaysi ma'lumot (standart: overview)"},
+                "days": {"type": "integer", "description": "daily uchun kunlar soni (standart 14, ko'pi bilan 92)"},
+                "status": {"type": "string", "description": "leads: holat (yangi, keladi, ko'tarmadi, yozildi …)"},
+                "search": {"type": "string", "description": "leads / conversations: ism, telefon, kurs yoki @username dan bir qism"},
+                "user": {"type": "string", "description": "conversation: mijozning @username'i yoki Instagram ID'si"},
                 "limit": {"type": "integer", "description": "Nechta qator (standart 20, ko'pi bilan 100)"},
             }},
         },

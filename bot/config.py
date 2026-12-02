@@ -122,6 +122,9 @@ class Settings:
     meta_app_secret: str | None = None  # ilovada «Require App Secret» yoqilgan bo'lsa (appsecret_proof uchun)
     meta_api_version: str = "v26.0"
     meta_problem: str | None = None  # .env dagi Meta sozlamasidagi xato: bot ishlayveradi, /reklama sababini aytadi
+    instabot_url: str | None = None  # v1.21: TTA Instagram boti manzili (https://…/instabot); None — ulanmagan
+    instabot_key: str | None = None  # uning TRAINER_WEB_KEY qiymati (X-Trainer-Key sarlavhasida ketadi)
+    instabot_problem: str | None = None  # .env dagi Instagram sozlamasidagi xato: bot ishlayveradi, /instagram aytadi
 
 
 OFF_WORDS = ("off", "none", "0", "yoq", "yo'q")
@@ -234,6 +237,7 @@ def load_settings() -> Settings:
         raise ConfigError("GITHUB_BRANCH tarmoq nomi bo'lsin (masalan main)")
 
     meta = _meta_settings()
+    instabot = _instabot_settings()
 
     return Settings(
         telegram_token=token,
@@ -278,7 +282,34 @@ def load_settings() -> Settings:
         advice_model=advice_model,
         advice_effort=advice_effort,
         **meta,
+        **instabot,
     )
+
+
+def _instabot_settings() -> dict:
+    """TTA Instagram boti (v1.21) — ixtiyoriy: xato yozilsa bot to'xtamaydi, /instagram sababini aytadi."""
+    raw_url, key = _env("INSTABOT_URL"), _env("INSTABOT_KEY")
+    problems: list[str] = []
+    url = None
+    if raw_url:
+        candidate = raw_url.rstrip("/").removesuffix("/trainer").rstrip("/")
+        if re.fullmatch(r"https?://[A-Za-z0-9.-]+(?::\d{1,5})?(?:/[A-Za-z0-9._~%/-]*)?", candidate):
+            url = candidate
+        else:
+            problems.append("INSTABOT_URL — Instagram boti manzili bo'lsin (masalan https://bepulkurs.uz/instabot)")
+    if key and not re.fullmatch(r"\S{8,256}", key):
+        problems.append("INSTABOT_KEY ko'rinishi noto'g'ri — Instagram botining TRAINER_WEB_KEY qiymatini to'liq yozing")
+        key = None
+    if raw_url and not _env("INSTABOT_KEY"):
+        problems.append("INSTABOT_KEY yozilmagan")
+    if _env("INSTABOT_KEY") and not raw_url:
+        problems.append("INSTABOT_URL yozilmagan")
+    connected = bool(url and key)
+    return {
+        "instabot_url": url if connected else None,
+        "instabot_key": key if connected else None,
+        "instabot_problem": "; ".join(problems) or None,
+    }
 
 
 def _meta_settings() -> dict:

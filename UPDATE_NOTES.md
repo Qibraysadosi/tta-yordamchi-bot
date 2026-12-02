@@ -1,6 +1,6 @@
-👥 v1.20.0 — Reklama kesimlari: kimga reklama arzon
-• /reklama — yangi blok «Kimga arzon (7 kun)»: yosh, jins, joylashuv (Reels, Stories, lenta), hudud va soat bo'yicha Meta lid narxi va sarf ulushi; eng arzoni qalin
-• /reklama kesim — batafsil: platforma va qurilma bilan, soat — 3 soatlik bloklar; /reklama kesim 30 — 30 kun
-• Kunlik tavsiya 7 va 30 kunlik kesimlarni ko'radi: qaysi yosh, hudud, joylashuv yoki soatni kuchaytirish va qaysini chiqarishni aytadi
-• AI'dan so'rang: «qaysi yoshda lid arzon?», «Reels yaxshimi yoki Stories?»
-• Kesimlar faqat Meta ma'lumoti (guruhga tushgan lid va «keladi» kesimga bo'linmaydi); 3 tadan kam lidli kesimdan xulosa qilinmaydi
+📷 v1.21.0 — Instagram bo'limi: DM bot TTA Yordamchi ichida
+• /instagram (/ig) — Instagram boti holati: avto-javob yoqiqmi, so'nggi 24 soat (suhbatlar, lidlar, bot va operator javoblari), bot bilmagan savollar, javob kutayotgan mijozlar; tugmalar bilan ro'yxatlar
+• Mini App → «Instagram» bo'limi: savolga javob (mijozga ketadi, bot eslab qoladi), mijozga yozish, suhbatni o'qish, lid holatini belgilash, avto-javobni to'xtatish / yoqish
+• Kundalik (20:00) — «📷 Instagram» bloki: bugun va 7 kun; kunlik tavsiya Instagram savollari va lidlarini ham tahlil qiladi
+• AI'dan so'rang: «Instagram'da bugun nechta lid?», «kim javob kutyapti?», «@malika bilan yozishmani ko'rsat»
+• Ulash: serverdagi .env ga INSTABOT_URL va INSTABOT_KEY (README → «Instagram»); faqat sizga ko'rinadi

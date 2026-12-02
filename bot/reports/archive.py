@@ -318,6 +318,13 @@ class ArchiveService:
                 ads = []
             if ads:
                 lines += [""] + ads
+        try:
+            insta = await reports.instagram.journal_lines(day, now)  # v1.21: Instagram boti (lidlar guruhisiz ham)
+        except Exception:  # noqa: BLE001 — Instagram bloki chiqmasa ham kundalik ketsin
+            log.exception("Kundalikka Instagram bloki qo'shilmadi")
+            insta = []
+        if insta:
+            lines += [""] + insta
         lines += [""] + await self._journal_tasks(now, s, day)
         return "\n".join(lines)
 

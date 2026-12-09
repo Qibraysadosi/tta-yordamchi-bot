@@ -458,6 +458,7 @@ Buyruqlar (faqat egasi):
 - `/yangilash tekshir` (`check`) — faqat yangi versiya bor-yo'qligini aytadi, hech narsa yuklamaydi.
 - `/yangilash` — avvalgidek .zip kutadi; `GITHUB_REPO` sozlangan bo'lsa javob ostida «🐙 GitHub'dan yangilash» va «🔍 Yangi versiya bormi?» tugmalari chiqadi.
 - Mini App → Admin → Server → «GitHub'dan yangilash» — tekshiradi, yuklaydi va shu ilovaning o'zida tasdiqlatadi (v1.23); bot qaytgach ilova yangi versiya bilan o'zi yangilanadi.
+- **Telegram'siz (zaxira yo'l):** Telegram'ga kirib bo'lmasa — repodagi `scripts/server_update.py` faylini serverdagi bot papkasining `data/` ichiga qo'ying va shu papkada: `docker compose exec -T claude-bot python - check < data/server_update.py` (faqat tekshiradi), `docker compose exec -T claude-bot python - < data/server_update.py` (o'rnatadi), keyin `docker compose restart claude-bot`. Botning o'z yangilagichi ishlaydi: kod zaxirasi va baza nusxasi (`data/backups/pre-v…db`) olinadi, yangi versiya ishga tushmasa — eskisi o'zi tiklanadi va sizga xabar keladi.
 
 Xatolar: `GITHUB_REPO=off` — «GitHub'dan yangilash o'chiq» (sozlama yozilmagan bo'lsa standart repo ishlatiladi); yopiq repo tokensiz yoki token noto'g'ri — `.env` ga `GITHUB_TOKEN` yozish so'raladi; release yo'q va `GITHUB_BRANCH` noto'g'ri — tarmoqni tekshirish so'raladi; GitHub so'rovlar chegarasi (rate limit) — biroz kuting yoki token qo'shing; tarmoq xatosi — keyinroq qayta urinib ko'ring. Xato bo'lganda joriy versiya o'zgarmaydi.
 

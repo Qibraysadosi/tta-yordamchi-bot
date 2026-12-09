@@ -208,7 +208,10 @@ def main() -> int:
     call("/api/admin/env", auth)
     call("/api/admin/ai", auth)
     if me and (me.get("access") or {}).get("instagram"):
-        for path in ("/api/ig/overview", "/api/ig/chats", "/api/ig/questions", "/api/ig/leads"):
+        for path in ("/api/ig/overview", "/api/ig/chats", "/api/ig/questions", "/api/ig/leads",
+                     # v1.25: «Bot» ekrani (matnlarning faqat uzunligi chiqadi)
+                     "/api/ig/bot", "/api/ig/suggestions", "/api/ig/teach", "/api/ig/knowledge", "/api/ig/coach",
+                     "/api/ig/test", "/api/ig/settings", "/api/ig/logs"):
             call(path, auth)
     else:
         print("--- Instagram bo'limi yopiq (ulanmagan)")

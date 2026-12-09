@@ -2,8 +2,9 @@
 
 Ishlatish: pip install playwright && playwright install chromium; python scripts/miniapp_shots.py [chiqish papkasi]
 Natija: docs/screens/{light,dark}-<ekran>.png, overview-{light,dark}.png (AI bo'limi),
-overview-report-{light,dark}.png (bo'lim tanlovi + Hisobotlar bo'limi) va overview-admin-{light,dark}.png
-(Admin → Server, Loglar, Sozlamalar — v1.23)"""
+overview-report-{light,dark}.png (bo'lim tanlovi + Hisobotlar bo'limi), overview-admin-{light,dark}.png
+(Admin → Server, Loglar, Sozlamalar — v1.23), overview-leads-{light,dark}.png (v1.24) va
+overview-instagram-{light,dark}.png, overview-instagram-bot-{light,dark}.png (Instagram bo'limi — v1.21, v1.25)"""
 from __future__ import annotations
 
 import asyncio
@@ -331,6 +332,90 @@ async def seed_leads_extras(env: Env) -> None:
     connect(env, SegFake())
 
 
+class DemoInstabot:
+    """Skrinshotlar uchun soxta Instagram boti: testdagi FakeInstabot + ko'rgazmali ma'lumot (hammasi o'ylab topilgan)."""
+
+    def __new__(cls):
+        from test_instagram_v121 import TS, FakeInstabot
+        from test_reports import WED, local
+
+        class Demo(FakeInstabot):
+            async def logs(self):
+                return ["21.10 09:12:40 WARN instagram: Meta chegarasi yaqin: so'rovlarning 80% i ishlatildi",
+                        "21.10 11:05:17 ERRO handlers: javob yuborilmadi | ClientError: ulanish uzildi (qayta uriniladi)",
+                        "21.10 11:05:49 WARN resilience: Claude javobi 28 soniya kechikdi",
+                        "21.10 14:31:02 WARN poller: komment tekshiruvi kechikdi (Instagram 12 soniya javob bermadi)"]
+
+            async def daily(self, days):
+                rows = [(4, 1), (6, 2), (9, 2), (7, 1), (11, 3), (5, 1), (3, 0), (8, 2), (12, 4), (10, 3), (14, 5), (9, 2), (8, 2), (12, 4)]
+                first = WED.toordinal() - len(rows) + 1
+                return [{"day": type(WED).fromordinal(first + i).strftime("%d.%m"), "conversations": c, "leads": n,
+                         "comments": c // 2, "bot_messages": c * 3, "operator_messages": 1} for i, (c, n) in enumerate(rows)]
+
+            async def conversations(self):
+                rows = await super().conversations()
+                return rows + [
+                    {"ig_user_id": "555", "username": "dilnoza.r", "name": "Dilnoza", "last_seen": TS - 9000,
+                     "last_message": "Kompyuter kursi qachon boshlanadi?", "last_role": "user", "waiting": False,
+                     "human": False, "lead": False},
+                    {"ig_user_id": "666", "username": "", "name": "Bekzod", "last_seen": TS - 20000, "blocked": True,
+                     "last_message": "Reklama joylaysizmi?", "last_role": "user", "waiting": False, "human": False,
+                     "lead": False}]
+
+        demo = Demo()
+        demo.waiting = 2  # pauza paytida yozgan mijozlar — «Umumiy» ekranidagi eslatma
+        at = local(WED, "16:40").timestamp()
+        demo.suggest[0]["created_at"] = at - 5400
+        demo.suggest.append({"id": 14, "kind": "fact", "section": "Hujjatlar", "created_at": at - 900, "source": "eski suhbatlar",
+                             "text": "Ro'yxatdan o'tish uchun pasport va ishsizlik ma'lumotnomasi kerak", "why": "5 ta mijoz so'radi"})
+        demo.history = [
+            {"role": "user", "content": "Massaj kursi 3 oy davom etadi, haftada 3 marta", "created_at": at - 3600},
+            {"role": "assistant", "content": "✅ «Kurslar» bo'limini yangiladim: massaj — 3 oy, haftada 3 marta.", "created_at": at - 3580},
+            {"role": "user", "content": "Narx so'rashsa, avval qaysi kurs kerakligini aniqlashtir", "created_at": at - 1200},
+            {"role": "assistant", "content": "✅ «Uslub» bo'limiga qo'shdim: narx savolida avval kurs aniqlanadi, keyin bepul "
+                                             "ekanligi (vaucher bilan) aytiladi.", "created_at": at - 1180}]
+        demo.kb = ("# TTA bilimlar bazasi\n\n## Kurslar\n- Buxgalteriya — 3 oy, haftada 3 marta\n- Massaj — 3 oy, haftada 3 marta\n"
+                   "- Kompyuter savodxonligi — TO'LDIRING\n\n## Narx\n- Kurslar bepul: davlat vaucheri bilan\n"
+                   "- Vaucher bandlik bo'limidan olinadi\n\n## Manzil\n- Toshkent, Yashnobod tumani\n- Ish vaqti: 9:00–18:00\n\n"
+                   "## Uslub\n- Qisqa va samimiy yozing\n- Narx savolida avval kurs aniqlanadi")
+        demo.coach_reports = [
+            {"id": 2, "kind": "weekly", "days": 7, "created_at": at - 86400,
+             "text": "📈 Haftalik maslahat\n\n1. Narx savoliga javob 4 daqiqada ketmoqda — «Tayyor javoblar»ga qisqa javob qo'shing.\n"
+                     "2. 12 ta suhbatda mijoz telefon qoldirmadi: javob oxirida raqam so'ralsin.\n"
+                     "3. «Kompyuter kursi qachon?» savoli 6 marta keldi — bazada sana yo'q."},
+            {"id": 1, "kind": "manual", "days": 14, "created_at": at - 6 * 86400,
+             "text": "1. Kechki 20:00–23:00 da yozganlar ertalabgacha javob olmayapti.\n2. Lidlarning 40% i «ko'tarmadi» holatida."}]
+        demo.test = [
+            {"role": "user", "content": "Assalomu alaykum, massaj kursi qancha turadi?"},
+            {"role": "assistant", "content": "Va alaykum assalom! Massaj kursimiz bepul — davlat vaucheri bilan o'qiysiz. "
+                                             "Kurs 3 oy davom etadi. Telefon raqamingizni qoldirasizmi?"}]
+
+        def setting(key, label, group, kind, value, default=None, changed=False):
+            return {"key": key, "label": label, "group": group, "kind": kind, "value": value, "raw": value == "ha" if kind == "bool" else value,
+                    "default": value if default is None else default, "changed": changed}
+        demo.rt = [
+            setting("model", "Mijozlarga javob beradigan Claude modeli", "Claude", "model", "claude-sonnet-5-5"),
+            setting("zaxira_model", "Asosiy model band/limitda bo'lsa ishlatiladigan model (bo'sh — yo'q)", "Claude", "model", "claude-haiku-5-5", "—", True),
+            setting("kunlik_limit", "Kuniga eng ko'p AI javob (0 — cheklovsiz)", "Limitlar", "int", "300"),
+            setting("mijoz_limiti", "Bitta mijozga kuniga eng ko'p javob", "Limitlar", "int", "30"),
+            setting("ish_vaqti", "Ish vaqti (masalan 09:00-18:00; bo'sh — ko'rsatilmagan)", "Ish tartibi", "hours", "09:00-18:00", "—", True),
+            setting("ish_kunlari", "Ish kunlari (1-6 yoki 1,2,3,4,5; Du=1 … Ya=7)", "Ish tartibi", "str", "1-6"),
+            setting("operator_pauza", "Operator yozgach bot shuncha soat jim turadi", "Ish tartibi", "float", "4"),
+            setting("hisobot_soati", "Kunlik hisobot soati (-1 — o'chiq)", "Hisobot", "int", "20"),
+            setting("tugmalar", "Javob ostida tez tanlov tugmalari", "Imkoniyatlar", "bool", "ha"),
+            setting("rasm", "Mijoz yuborgan rasmni ko'rish", "Imkoniyatlar", "bool", "ha"),
+            setting("bolib_yozish", "Uzun javobni 2–3 ta alohida xabar qilib yuborish", "Imkoniyatlar", "bool", "yo'q", "ha", True),
+            setting("spam_yashirish", "Spam/haqorat kommentlarni yashirish", "Imkoniyatlar", "bool", "ha")]
+        return demo
+
+
+async def seed_instagram(env: Env) -> None:
+    """Instagram bo'limi (v1.21, v1.25): soxta Instagram boti ulanadi."""
+    ig = env.ctx.reports.instagram
+    ig.provider = DemoInstabot()
+    ig.forget()
+
+
 async def main() -> None:
     import tempfile
 
@@ -341,6 +426,7 @@ async def main() -> None:
     await seed(env, store)
     await seed_admin(env, tmp)
     await seed_reports(env)
+    await seed_instagram(env)
     webapp = WebApp(env.ctx, env.bot)
     runner = web.AppRunner(webapp.app)
     await runner.setup()
@@ -467,6 +553,19 @@ async def main() -> None:
             await page.wait_for_selector(".sheet input[name=admin]", state="attached")  # tumbler — yashirin checkbox
             await page.wait_for_timeout(350)
             await page.screenshot(path=str(OUT / f"{scheme}-sheet-operator.png"))
+            # v1.21, v1.25 — Instagram bo'limi
+            for name, route_hash in IG_SCREENS:
+                print(scheme, name, flush=True)
+                await page.goto(base + "#ig-leads", timeout=15000)
+                await page.goto(base + route_hash, timeout=15000)
+                await page.wait_for_timeout(500)
+                await page.wait_for_function("!document.querySelector('.skeleton')", timeout=5000)
+                await page.wait_for_timeout(250)
+                await page.screenshot(path=str(OUT / f"{scheme}-{name}.png"))
+            await page.click("[data-action=ig-set][data-key=ish_vaqti]")  # oxirgi ekran — sozlamalar: tahrirlash oynasi
+            await page.wait_for_selector(".sheet form[data-form=ig-set]")
+            await page.wait_for_timeout(350)
+            await page.screenshot(path=str(OUT / f"{scheme}-sheet-ig-setting.png"))
             print(scheme, "errors:", errors)
             await context.close()
         await browser.close()
@@ -476,6 +575,8 @@ async def main() -> None:
     compose_overview(REPORT_NAMES, "overview-report")
     compose_overview(LEADS_NAMES, "overview-leads")
     compose_overview(ADMIN_NAMES, "overview-admin")
+    compose_overview(IG_NAMES, "overview-instagram")
+    compose_overview(IG_BOT_NAMES, "overview-instagram-bot")
     print("saved to", OUT)
 
 
@@ -495,6 +596,15 @@ REPORT_NAMES = [("choose", "Bo'lim tanlovi"), ("r-today", "Hisobot · Bugun"), (
                 ("r-set", "Sozlamalar")]
 LEADS_NAMES = [("r-leads", "Lidlar"), ("sheet-lead", "Lid kartasi"), ("r-queue", "Qayta qo'ng'iroq"), ("r-more", "Yana"),
                ("sheet-excel", "Excel · ixtiyoriy davr"), ("r-vouchers", "Vaucherlar"), ("r-ads", "Reklama")]
+IG_SCREENS = [("ig-home", "#ig-home"), ("ig-chats", "#ig-chats"), ("ig-chat", "#ig-chats/111"), ("ig-ask", "#ig-ask"),
+              ("ig-leads", "#ig-leads"), ("ig-bot", "#ig-bot"), ("ig-teach", "#ig-bot/teach"), ("ig-test", "#ig-bot/test"),
+              ("ig-suggestions", "#ig-bot/suggestions"), ("ig-knowledge", "#ig-bot/knowledge"), ("ig-coach", "#ig-bot/coach"),
+              ("ig-logs", "#ig-bot/logs"), ("ig-settings", "#ig-bot/settings")]  # sozlamalar oxirida: undan oyna ochiladi
+IG_NAMES = [("ig-home", "Instagram · Umumiy"), ("ig-chats", "Suhbatlar"), ("ig-chat", "Suhbat"), ("ig-ask", "Savollar"),
+            ("ig-leads", "Lidlar"), ("ig-bot", "Bot")]
+IG_BOT_NAMES = [("ig-teach", "O'qitish suhbati"), ("ig-test", "Sinov suhbati"), ("ig-suggestions", "Takliflar"),
+                ("ig-knowledge", "Bilimlar bazasi"), ("ig-coach", "Maslahatchi"), ("ig-settings", "Sozlamalar"),
+                ("sheet-ig-setting", "Sozlama · tahrir"), ("ig-logs", "Loglar")]
 
 
 def compose_overview(names: list[tuple[str, str]], out_name: str) -> None:

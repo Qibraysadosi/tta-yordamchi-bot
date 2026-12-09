@@ -2,18 +2,27 @@
 
 Ma'lumot Instagram botining veb API'sidan (bot/instabot.py). Ko'rinadi: /instagram (/ig), kundalik (20:00), kunlik
 tavsiya («instagram» bo'limi), AI suhbati (instagram_info), Mini App «Instagram» bo'limi (bot/reports/igapi.py) —
-savollarga javob, mijozga yozish, lid holati, avto-javobni to'xtatish / yoqish. Rahbarlar guruhidagi hisobotga chiqmaydi.
+savollarga javob, mijozga yozish, lid holati, avto-javobni to'xtatish / yoqish; v1.25: javob navbati, bloklash, botni
+o'qitish (suhbat, sinov suhbati, takliflar, bilimlar bazasi), hisobot, tahlil, maslahatchi, Instagram botining sozlamalari,
+loglari, zaxira nusxasi, lidlar Excel fayli. Rahbarlar guruhidagi hisobotga chiqmaydi.
 Instagram lidlari alohida Telegram guruhiga tushadi va Instagram boti tugmalari bilan belgilanadi — call center
 sonlariga (lidlar guruhi) qo'shilmaydi, alohida blok bo'lib turadi."""
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import html
 import logging
+import re
 from datetime import date, datetime, timedelta
 from time import monotonic
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
+from aiogram.exceptions import AiogramError
+
 from ..instabot import LEAD_STATUSES, HttpInstabot, InstabotClient, InstabotError
+from ..logbuf import Masker
+from ..tgformat import split_plain
 from .excel import hide_numbers
 
 if TYPE_CHECKING:
@@ -34,6 +43,35 @@ NOTE = ("Instagram boti ma'lumoti (alohida xizmat). Kunlar — Instagram boti va
         "telefon qoldirgan arizalar (call center lidlar guruhiga emas, alohida Instagram guruhiga tushadi, holati "
         "Instagram boti tugmalari bilan belgilanadi). waiting — mijoz yozgan, javob kutayotgan suhbat; human — operator "
         "yozgani uchun bot shu suhbatda jim.")
+TG_TAG_RE = re.compile(r"</?(?:b|strong|i|em|u|s|code|pre|a|blockquote|tg-spoiler)(?:\s[^>]*)?>")  # Telegram HTML teglari
+# Instagram botining matnlari o'z Telegram chatiga mo'ljallangan: undagi buyruqlar (/toldir, /takliflar…) TTA Yordamchi
+# chatida ishlamaydi. Ilovada o'rniga ekran yoki tugma bor — matnda uning nomi turadi; ilovada yo'g'i «Instagram botida /x».
+HINTS = (  # butun gap almashadigan joylar
+    (" Qaytarish: /bekor", ""),
+    ("shu ma'lumotlarni yozib bering yoki /toldir", "shu ma'lumotlarni «O'qitish suhbati»ga yozing yoki "
+                                                    "«Bo'sh joylarni to'ldirish»ni bosing"),
+    ("to'g'risini shu yerga yozing, bazaga kiritaman", "to'g'risini «O'qitish suhbati»ga yozing — bazaga kiritiladi"),
+)
+COMMANDS = {  # Instagram boti buyrug'i → ilovadagi (Instagram bo'limi) nomi
+    "toldir": "«Bo'sh joylarni to'ldirish»", "takliflar": "«Takliflar»", "bekor": "«Oxirgi o'zgarishni qaytarish»",
+    "baza": "«Bilimlar bazasi»", "sinov": "«Sinov suhbati»", "test": "«Sinov suhbati»", "sinovlar": "«Sinov savollari»",
+    "tahlil": "«AI tahlil»", "maslahat": "«Maslahatchi»", "hisobot": "«Hisobot»", "excel": "«Lidlar → Excel»",
+    "sozlama": "«Sozlamalar»", "tekshir": "«Tekshiruv»", "loglar": "«Loglar»", "zaxira": "«Zaxira nusxa»",
+    "savollar": "«Savollar»", "lidlar": "«Lidlar»", "javobsiz": "«Suhbatlar»", "navbat": "«Bot holati»",
+    "pauza": "«Avto-javob»", "davom": "«Avto-javob»",
+}
+FOREIGN = ("ai_kalit", "aikalit", "ig_token", "eski", "organ", "yangi", "test_tugat", "javobber", "backlog", "tozala",
+           "takrorlar", "shablonlar", "shablon", "reklama", "kreativlar", "lid")  # faqat Instagram botining o'zida
+CMD_RE = re.compile(r"(?<![\w/@.:])/(%s)(?!\w)" % "|".join(sorted((*COMMANDS, *FOREIGN), key=len, reverse=True)))
+LEAD_CMD_RE = re.compile(r"\s*·?\s*/lid_\d+")  # hisobotdagi «· /lid_12» — ilovada lid «Lidlar»da ochiladi
+KNOWLEDGE_SHOWN = 60000  # bilimlar bazasi matni (ilovada ko'rish uchun)
+COACH_SHOWN = 6000  # bitta maslahat matni
+LOG_LINE = 600  # bitta log yozuvi matni
+LOG_RE = re.compile(r"(\d{2}\.\d{2}) (\d{2}:\d{2}:\d{2}) ([A-Z]{1,8}) (\S+?): (.*)", re.S)  # «21.10 10:15:40 WARN instagram: …»
+LOG_LEVELS = {"WARN": "warning", "ERRO": "error", "CRIT": "error"}
+FILL_MARK = "[To'ldirish rejimi]"  # o'qitish suhbatidagi xizmat xabari: «bo'sh joylarni to'ldiramiz»
+TEST_FIX_RE = re.compile(r"\[Sinov chati\].*?Egasining tuzatishi:\s*(.*)", re.S)  # sinov suhbatidagi tuzatish
+SETTING_OK = ("✅", "↩️")  # Instagram boti sozlamani qabul qilganda javob shu belgilardan boshlanadi
 TODAY_LABELS = (  # overview.today (oxirgi 24 soat) → o'zbekcha nom
     ("active_conversations", "faol suhbat"), ("new_conversations", "yangi suhbat"), ("user_messages", "mijoz xabari"),
     ("bot_messages", "bot javobi"), ("operator_messages", "operator xabari"), ("leads", "lid"),
@@ -51,6 +89,33 @@ def _int(value: Any) -> int:
         return int(value or 0)
     except (TypeError, ValueError):
         return 0
+
+
+def plain(text: Any) -> str:
+    """Instagram boti matnlari Telegram HTML'ida keladi (<b>, &amp;) — ilovada va chatda oddiy matn."""
+    return html.unescape(TG_TAG_RE.sub("", str(text or ""))).strip()
+
+
+def localize(text: str) -> str:
+    """Instagram botining chat buyruqlariga ishoralar → ilovadagi nomi (yuqoridagi izoh)."""
+    for old, new in HINTS:
+        text = text.replace(old, new)
+    text = LEAD_CMD_RE.sub("", text)
+    return CMD_RE.sub(lambda m: COMMANDS.get(m.group(1)) or f"Instagram botida /{m.group(1)}", text)
+
+
+def tidy(message: Any) -> str:
+    """Instagram botining matni ilova va shu bot chati uchun: teglarsiz, o'z chat buyruqlariga ishoralarsiz."""
+    return localize(plain(message))
+
+
+def teach_text(content: Any) -> str:
+    """O'qitish suhbatidagi xabar: Instagram botining xizmat belgilari o'rniga tushunarli matn."""
+    text = plain(content)
+    if text == FILL_MARK:
+        return "🧩 Bo'sh joylarni to'ldiramiz"
+    found = TEST_FIX_RE.fullmatch(text)
+    return f"✏️ Sinov suhbatidagi tuzatish: {found.group(1).strip()}" if found else localize(text)
 
 
 def who(item: dict) -> str:
@@ -78,6 +143,9 @@ class InstagramService:
         self.provider = client  # testda — soxta provayder (InstabotClient)
         self._http: InstabotClient | None = None
         self._cache: dict[tuple, tuple[float, Any]] = {}
+        self.busy: set[str] = set()  # v1.25: fon vazifasida ketayotgan uzoq amallar («analyze», «coach», «tests»)
+        self._jobs: set[asyncio.Task] = set()
+        self._mask: Masker | None = None
 
     # ------------------------------------------------------------------ ulanish
     @property
@@ -105,6 +173,13 @@ class InstagramService:
 
     def tz(self):
         return self.reports.tz
+
+    def safe(self, text: Any) -> str:
+        """Instagram botining xizmat matni (log, tekshiruv): teglarsiz; token va kalitga o'xshagan qiymatlar yopiladi
+        (Instagram boti o'zi ham yashiradi — bu ikkinchi to'siq)."""
+        if self._mask is None:
+            self._mask = Masker([self.ctx.settings.instabot_key or ""])
+        return self._mask(tidy(text))
 
     def when(self, ts: Any, fmt: str = "%d.%m %H:%M") -> str:
         try:
@@ -224,7 +299,7 @@ class InstagramService:
         if status:
             lines += ["", status]
         for alert in (ov.get("alerts") or [])[:3]:
-            lines.append(f"⚠️ {esc(str(alert)[:200])}")
+            lines.append(f"⚠️ {esc(tidy(alert)[:200])}")
         return "\n".join(lines)
 
     async def list_text(self, kind: str, now: datetime) -> str:
@@ -310,7 +385,7 @@ class InstagramService:
             "open_questions": [{"question": hide_numbers(str(q.get("question") or ""))[:TEXT_LIMIT],
                                 "minutes": _int(q.get("minutes"))} for q in questions[:10]],
             "waiting_conversations": len(waiting),
-            "alerts": [str(a)[:300] for a in (ov.get("alerts") or [])][:5],
+            "alerts": [tidy(a)[:300] for a in (ov.get("alerts") or [])][:5],
             "note": NOTE,
         }
 
@@ -334,7 +409,7 @@ class InstagramService:
                                                                        "pending_open", "learned_answers")},
                 "lead_statuses_30d": {label: count for _, label, count in self.status_counts(ov)},
                 "claude_24h": (ov.get("stats") or {}).get("usage_24h"),
-                "alerts": ov.get("alerts") or [], "version": ov.get("version"), "note": NOTE,
+                "alerts": [tidy(a) for a in ov.get("alerts") or []], "version": ov.get("version"), "note": NOTE,
             }
         if section == "daily":
             days = max(1, min(DAYS_MAX, _int(args.get("days")) or TREND_DAYS))
@@ -423,16 +498,22 @@ class InstagramService:
         waiting = await self.unanswered()
         stats = ov.get("stats") or {}
         today = ov.get("today") or {}
+        queue = ov.get("queue") if isinstance(ov.get("queue"), dict) else {}
         return {
             "account": ov.get("account"), "paused": bool(ov.get("paused")), "waiting": _int(ov.get("paused_waiting")),
             "budget_exceeded": bool(ov.get("budget_exceeded")),
+            # v1.25: javob navbati (pauza, kunlik limit yoki AI uzilishi sabab kutayotgan suhbatlar)
+            "queue": {"ai_down": bool(queue.get("ai_down")), "deferred": _int(queue.get("deferred")),
+                      "replies_today": _int(queue.get("replies_today")), "daily_limit": _int(queue.get("daily_reply_limit")),
+                      "text": tidy(ov.get("queue_text"))},
+            "suggestions": _int(stats.get("suggestions_new")), "placeholders": _int(ov.get("placeholders")),
             "today": {key: _int(today.get(key)) for key, _ in TODAY_LABELS},
             "questions": _int(stats.get("pending_open")), "unanswered": len(waiting),
             "conversations_total": _int(stats.get("conversations")), "leads_total": _int(stats.get("leads_total")),
             "statuses": [{"code": c, "label": label, "count": n} for c, label, n in self.status_counts(ov)],
             "days": [{"date": r["date"], "label": r["date"][8:10] + "." + r["date"][5:7],
                       "conversations": r["conversations"], "leads": r["leads"]} for r in rows],
-            "alerts": [str(a) for a in (ov.get("alerts") or [])][:5], "version": ov.get("version"),
+            "alerts": [tidy(a) for a in (ov.get("alerts") or [])][:5], "version": ov.get("version"),
         }
 
     def chat_item(self, c: dict, now_ts: float) -> dict:
@@ -489,6 +570,135 @@ class InstagramService:
                           "instagram": who(lead), "ig_user_id": lead.get("ig_user_id") or "",
                           "repeat": bool(lead.get("is_update"))})
         return {"items": items, "statuses": [{"code": c, "label": label} for c, label in labels.items()]}
+
+    # ------------------------------------------------------------------ Mini App, v1.25: o'qitish va tahlil
+    async def web_bot(self) -> dict:
+        """«Bot» ekrani: o'qitish vositalari yonidagi sonlar va holat."""
+        ov = await self.overview(fresh=True)
+        stats = ov.get("stats") or {}
+        queue = ov.get("queue") if isinstance(ov.get("queue"), dict) else {}
+        return {"account": ov.get("account"), "version": ov.get("version"), "paused": bool(ov.get("paused")),
+                "ai_down": bool(queue.get("ai_down")), "suggestions": _int(stats.get("suggestions_new")),
+                "placeholders": _int(ov.get("placeholders")), "learned": _int(stats.get("learned_answers")),
+                "questions": _int(stats.get("pending_open")), "busy": sorted(self.busy),
+                "state": tidy(ov.get("queue_text"))}
+
+    def suggestion_items(self, rows: list[dict]) -> list[dict]:
+        return [{"id": _int(r.get("id")), "kind": str(r.get("kind") or ""), "section": str(r.get("section") or ""),
+                 "text": str(r.get("text") or ""), "why": str(r.get("why") or ""), "source": str(r.get("source") or ""),
+                 "time": self.when(r.get("created_at"))} for r in rows if _int(r.get("id"))]
+
+    async def web_suggestions(self) -> dict:
+        return {"items": self.suggestion_items(await self.client().suggestions())}
+
+    async def web_teach(self) -> dict:
+        """O'qitish suhbati tarixi (Instagram botidagi «veb» suhbat — brauzer sahifasi bilan umumiy)."""
+        rows = await self.client().teach_history()
+        ov = await self.overview()
+        return {"placeholders": _int(ov.get("placeholders")),
+                "items": [{"mine": m.get("role") == "user", "text": teach_text(m.get("content")),
+                           "time": self.when(m.get("created_at"))} for m in rows if m.get("role") in ("user", "assistant")]}
+
+    async def web_test(self) -> dict:
+        """Sinov suhbati: egasi mijoz bo'lib yozadi (Instagram'ga hech narsa ketmaydi, lid saqlanmaydi)."""
+        data = await self.client().test_state()
+        return {"active": data["active"],
+                "items": [{"mine": m.get("role") == "user", "text": plain(m.get("content"))}
+                          for m in data["history"] if m.get("role") in ("user", "assistant")]}
+
+    @staticmethod
+    def settings_view(rows: list[dict]) -> dict:
+        """Instagram botining sozlamalari guruhlab: value — ko'rsatish uchun, edit — tahrirlash maydoniga."""
+        groups: dict[str, list[dict]] = {}
+        for r in rows:
+            key = str(r.get("key") or "")
+            if not key:
+                continue
+            kind = str(r.get("kind") or "str")
+            shown = str(r.get("value") if r.get("value") is not None else "")
+            item = {"key": key, "label": str(r.get("label") or key), "kind": kind, "value": shown,
+                    "edit": "" if shown == "—" else shown, "default": str(r.get("default") or ""),
+                    "changed": bool(r.get("changed"))}
+            if kind == "bool":
+                item["on"] = bool(r.get("raw"))
+            groups.setdefault(str(r.get("group") or "Boshqa"), []).append(item)
+        return {"groups": [{"name": name, "items": items} for name, items in groups.items()],
+                "total": sum(len(items) for items in groups.values()),
+                "changed": sum(1 for items in groups.values() for item in items if item["changed"])}
+
+    async def web_settings(self) -> dict:
+        return self.settings_view(await self.client().settings())
+
+    async def web_logs(self) -> dict:
+        """Instagram botining so'nggi ogohlantirish va xatolari — yangisi tepada."""
+        items = []
+        for line in reversed(await self.client().logs()):
+            found = LOG_RE.fullmatch(self._line(line))
+            if found:
+                day, clock, level, name, text = found.groups()
+                items.append({"day": day, "time": clock, "level": LOG_LEVELS.get(level, "info"), "name": name,
+                              "text": text[:LOG_LINE]})
+            else:
+                items.append({"day": "", "time": "", "level": "info", "name": "", "text": self._line(line)[:LOG_LINE]})
+        return {"items": items, "errors": sum(1 for x in items if x["level"] == "error"),
+                "warnings": sum(1 for x in items if x["level"] == "warning")}
+
+    def _line(self, line: Any) -> str:
+        if self._mask is None:
+            self._mask = Masker([self.ctx.settings.instabot_key or ""])
+        return self._mask(str(line)).strip()
+
+    async def web_knowledge(self) -> dict:
+        data = await self.client().knowledge()
+        content = data["content"]
+        return {"content": content[:KNOWLEDGE_SHOWN], "size": len(content), "cut": len(content) > KNOWLEDGE_SHOWN,
+                "placeholders": data["placeholders"][:50]}
+
+    async def web_coach(self) -> dict:
+        rows = await self.client().coach()
+        return {"busy": "coach" in self.busy, "items": [
+            {"id": _int(r.get("id")), "kind": str(r.get("kind") or ""), "days": _int(r.get("days")),
+             "text": tidy(r.get("text"))[:COACH_SHOWN], "time": self.when(r.get("created_at"))} for r in rows]}
+
+    def start_job(self, name: str, bot: Any, chat_id: int, title: str,
+                  work: Callable[[InstabotClient], Awaitable[str]]) -> bool:
+        """Uzoq AI amali (tahlil, maslahat) fon vazifasida: natija egasining chatiga oddiy matn bo'lib keladi.
+        Shu amal allaqachon ketayotgan bo'lsa — False."""
+        if name in self.busy:
+            return False
+        client = self.client()  # ulanmagan bo'lsa — xato shu yerda (so'rov javobida)
+        self.busy.add(name)
+        task = asyncio.create_task(self._job(name, bot, chat_id, title, work, client))
+        self._jobs.add(task)
+        task.add_done_callback(self._jobs.discard)
+        return True
+
+    async def _job(self, name: str, bot: Any, chat_id: int, title: str,
+                   work: Callable[[InstabotClient], Awaitable[str]], client: InstabotClient) -> None:
+        try:
+            try:
+                text = tidy(await work(client)) or "Natija bo'sh keldi."
+            except InstabotError as exc:
+                text = f"⚠️ {exc}"
+            except Exception:  # noqa: BLE001 — kutilmagan javob: egasi sababsiz kutib qolmasin
+                log.exception("Instagram: «%s» bajarilmadi", name)
+                text = "⚠️ Bajarilmadi — Instagram boti kutilmagan javob qaytardi. Birozdan keyin qayta urinib ko'ring."
+            self.forget()
+            for part in split_plain(f"📷 {title}\n\n{text}"):  # oddiy matn (parse_mode yo'q): qator yoki so'z chegarasida
+                await bot.send_message(chat_id, part)
+        except AiogramError as exc:
+            log.warning("Instagram: «%s» natijasi yuborilmadi: %s", name, exc)
+        finally:
+            self.busy.discard(name)
+
+    async def stop(self) -> None:
+        """Bot to'xtayotganda: tugallanmagan fon vazifalari bekor qilinadi (natija yuborilmaydi)."""
+        jobs = list(self._jobs)
+        for task in jobs:
+            task.cancel()
+        for task in jobs:
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
     async def act(self, action: Callable[[InstabotClient], Awaitable[Any]]) -> Any:
         """Instagram botidagi amal (javob, yozish, holat, pauza) — keyin kesh tozalanadi."""

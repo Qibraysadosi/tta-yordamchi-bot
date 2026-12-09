@@ -170,7 +170,7 @@ class WebApp:
         self.tz = ZoneInfo(ctx.settings.timezone)
         self._tasks: set[asyncio.Task] = set()  # /api/ask fon vazifalari (GC yig'ib olmasin)
         self.reports = ReportAPI(ctx, bot, UID, USER, ACCESS) if ctx.reports is not None else None
-        self.instagram = InstagramAPI(ctx.reports) if ctx.reports is not None else None
+        self.instagram = InstagramAPI(ctx.reports, bot, UID) if ctx.reports is not None else None
         self.server = ServerAPI(ctx, bot, UID)  # v1.23: server boshqaruvi va .env sozlamalari
         self.app = web.Application(client_max_size=2 * 1024 * 1024, middlewares=[self.auth_middleware])
         self._routes()

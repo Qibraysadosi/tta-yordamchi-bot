@@ -17,6 +17,9 @@ MEMBER = 777
 TS = local(WED, "10:15").timestamp()
 
 
+FAKE_KEY = "sk-ant-api03-" + "q" * 40  # tekshiruv matnidagi kalitga o'xshagan qiymat — yopilishi kerak
+
+
 class FakeInstabot:
     """Soxta Instagram boti (InstabotClient): javoblar — haqiqiy /trainer/api/* shaklida."""
 
@@ -24,6 +27,45 @@ class FakeInstabot:
         self.calls = []
         self.error = None
         self.paused = False
+        # v1.25: navbat, bloklash, o'qitish
+        self.hint = False  # ogohlantirishda Instagram botining o'z buyrug'iga ishora («/toldir bilan to'ldiring»)
+        self.waiting = 0  # pauza paytida yozib, javob kutayotganlar
+        self.budget = False  # kunlik javob limiti tugagan
+        self.ai_down = False
+        self.blocked = set()
+        self.gate = None  # asyncio.Event — uzoq AI amali (tahlil, maslahat) shu ochilguncha kutadi
+        self.kb = "# TTA bilimlar bazasi\n\n## Kurslar\n- Buxgalteriya — 3 oy\n- Massaj — TO'LDIRING\n\n## Narx\n- Kurslar bepul <vaucher bilan>"
+        self.suggest = [
+            {"id": 11, "kind": "fact", "section": "Narx", "text": "Massaj kursi ham bepul (vaucher bilan)",
+             "why": "3 ta mijoz so'radi", "source": "eski suhbatlar", "created_at": TS - 7200},
+            {"id": 12, "kind": "style", "section": "Uslub", "text": "Javob oxirida telefon so'ralsin", "why": "",
+             "source": "maslahatchi", "created_at": TS - 3600},
+            {"id": 13, "kind": "fact", "section": "", "text": "Filial: Chilonzor 9-kvartal", "why": "operator shunday yozdi",
+             "source": "operator javobi", "created_at": TS - 60}]
+        self.history = [
+            {"role": "user", "content": "Massaj kursi 3 oy davom etadi", "created_at": TS - 900},
+            {"role": "assistant", "content": "✅ <b>Kurslar</b> bo'limiga qo'shdim: massaj — 3 oy.", "created_at": TS - 890},
+            {"role": "system", "content": "kb saved", "created_at": TS - 889}]
+        self.coach_reports = [
+            {"id": 2, "kind": "weekly", "days": 7, "text": "📈 <b>Haftalik maslahat</b>\n1. Narx savoliga tezroq javob bering",
+             "created_at": TS - 86400},
+            {"id": 1, "kind": "manual", "days": 14, "text": "Eski maslahat", "created_at": TS - 5 * 86400}]
+        self.test = None  # sinov suhbati tarixi (None — boshlanmagan)
+        self.rt = [  # Instagram botining sozlamalari (settings_rt.items() shaklida)
+            {"key": "model", "label": "Mijozlarga javob beradigan Claude modeli", "group": "Claude", "kind": "model",
+             "value": "claude-sonnet-5-5", "raw": "claude-sonnet-5-5", "default": "claude-sonnet-5-5", "changed": False},
+            {"key": "zaxira_model", "label": "Asosiy model band bo'lsa ishlatiladigan model (bo'sh — yo'q)", "group": "Claude",
+             "kind": "model", "value": "—", "raw": "", "default": "—", "changed": False},
+            {"key": "kunlik_limit", "label": "Kuniga eng ko'p AI javob (0 — cheklovsiz)", "group": "Limitlar", "kind": "int",
+             "value": "300", "raw": 300, "default": "300", "changed": False},
+            {"key": "ish_vaqti", "label": "Ish vaqti (masalan 09:00-18:00; bo'sh — ko'rsatilmagan)", "group": "Ish tartibi",
+             "kind": "hours", "value": "09:00-18:00", "raw": "09:00-18:00", "default": "—", "changed": True},
+            {"key": "operator_pauza", "label": "Operator yozgach bot shuncha soat jim turadi", "group": "Ish tartibi",
+             "kind": "float", "value": "4", "raw": 4.0, "default": "4", "changed": False},
+            {"key": "tugmalar", "label": "Javob ostida tez tanlov tugmalari", "group": "Imkoniyatlar", "kind": "bool",
+             "value": "ha", "raw": True, "default": "ha", "changed": False},
+            {"key": "rasm", "label": "Mijoz yuborgan rasmni ko'rish", "group": "Imkoniyatlar", "kind": "bool",
+             "value": "yo'q", "raw": False, "default": "ha", "changed": True}]
 
     def _hit(self, *call):
         self.calls.append(call)
@@ -32,12 +74,19 @@ class FakeInstabot:
 
     async def overview(self):
         self._hit("overview")
-        return {"version": "4.0.0", "account": "talim_akademiyasi", "paused": self.paused, "paused_waiting": 0,
-                "budget_exceeded": False,
+        return {"version": "4.0.0", "account": "talim_akademiyasi", "paused": self.paused,
+                "paused_waiting": 0 if self.paused else self.waiting, "budget_exceeded": self.budget,
+                "queue": {"ai_down": self.ai_down, "kind": "credits" if self.ai_down else None, "deferred": self.waiting,
+                          "by_reason": {"paused": self.waiting} if self.waiting else {}, "outbox": 0, "jobs": 0,
+                          "replies_today": 35, "daily_reply_limit": 300},
+                "queue_text": ("🔴 <b>Claude ishlamayapti</b>: hisobda mablag' tugagan (12 daqiqa dan beri)" if self.ai_down
+                               else "🟢 Claude ishlayapti") + "\n⏳ Navbat bo'sh\n📊 Bugun: 35 / 300 javob &amp; 4 lid",
+                "placeholders": self.kb.count("TO'LDIRING"),
                 "stats": {"conversations": 120, "leads_total": 40, "comments_total": 300, "pending_open": 2,
-                          "learned_answers": 5, "usage_24h": {"cost": 0.42}},
+                          "learned_answers": 5, "usage_24h": {"cost": 0.42}, "suggestions_new": len(self.suggest)},
                 "statuses": {"new": 3, "coming": 2, "noanswer": 1}, "status_labels": dict(LEAD_STATUSES),
-                "alerts": ["Kecha 3 ta savolga javob berilmadi"],
+                "alerts": ["Kecha 3 ta savolga javob berilmadi"] + (
+                    ["Bilimlar bazasida 1 ta to'ldirilmagan joy bor — /toldir bilan to'ldiring"] if self.hint else []),
                 "today": {"new_conversations": 5, "active_conversations": 12, "user_messages": 40, "bot_messages": 35,
                           "operator_messages": 3, "leads": 4, "comments": 10, "interested_comments": 2,
                           "pending_answered": 1, "handoffs": 1}}
@@ -77,7 +126,8 @@ class FakeInstabot:
         self._hit("conversation", ig_user_id)
         if ig_user_id != "111":
             raise InstabotError("Instagram: topilmadi", status=404)
-        return {"conversation": {"ig_user_id": "111", "username": "malika_01", "name": "Malika", "human_until": 0},
+        return {"conversation": {"ig_user_id": "111", "username": "malika_01", "name": "Malika", "human_until": 0,
+                                 "blocked": "111" in self.blocked},
                 "lead": {"name": "Malika Karimova", "phone": "+998901234567", "course": "Buxgalteriya"},
                 "messages": [
                     {"role": "user", "content": "Salom, buxgalteriya kursi bormi?", "created_at": TS - 600, "author": "customer"},
@@ -114,7 +164,208 @@ class FakeInstabot:
     async def pause(self, paused):
         self._hit("pause", paused)
         self.paused = paused
-        return {"message": "⏸ Bot to'xtatildi" if paused else "▶️ Bot yoqildi", "paused": paused, "waiting": 0}
+        return {"message": "⏸ Bot to'xtatildi" if paused else "▶️ Bot yoqildi", "paused": paused,
+                "waiting": 0 if paused else self.waiting}
+
+    # ---- v1.25: navbat, bloklash, o'qitish va tahlil (matnlar — Instagram botidagidek Telegram HTML'ida)
+    async def queue_resume(self, answer):
+        self._hit("queue_resume", answer)
+        count, self.waiting = self.waiting, 0
+        return f"✅ {count} ta mijozga javob berishni boshladim." if answer else f"🚫 {count} ta suhbat o'tkazib yuborildi."
+
+    async def budget_off(self):
+        self._hit("budget_off")
+        self.budget = False
+        return "♾ Bugungi kunlik limit olib tashlandi."
+
+    async def block(self, ig_user_id, blocked):
+        self._hit("block", ig_user_id, blocked)
+        (self.blocked.add if blocked else self.blocked.discard)(ig_user_id)
+        return "🚫 Bloklandi" if blocked else "✅ Blokdan chiqarildi"
+
+    async def report(self, hours):
+        self._hit("report", hours)
+        return f"📊 <b>Hisobot</b> — oxirgi {int(hours)} soat\n💬 Suhbatlar: 12 &amp; lidlar: 4\n<i>Bot javoblari: 35</i>"
+
+    async def analyze(self, days):
+        self._hit("analyze", days)
+        if self.gate is not None:
+            await self.gate.wait()
+        if self.error:
+            raise self.error
+        return f"🔎 <b>Suhbatlar tahlili</b> ({days} kun)\n1. Narx haqida ko'p so'rashadi &lt;bazada yo'q&gt;"
+
+    async def suggestions(self):
+        self._hit("suggestions")
+        return [dict(x) for x in self.suggest]
+
+    async def suggestions_apply(self, ids):
+        self._hit("apply", list(ids))
+        done = [x for x in self.suggest if x["id"] in ids]
+        self.suggest = [x for x in self.suggest if x["id"] not in ids]
+        self.kb += "".join(f"\n- {x['text']}" for x in done)
+        message = (f"✅ {len(done)} ta taklif bilimlar bazasiga qo'shildi. Qaytarish: /bekor" if done
+                   else "Qo'shiladigan yangi taklif yo'q.")
+        return {"message": message, "items": [dict(x) for x in self.suggest]}
+
+    async def suggestions_reject(self, ids):
+        self._hit("reject", list(ids))
+        done = [x for x in self.suggest if x["id"] in ids]
+        self.suggest = [x for x in self.suggest if x["id"] not in ids]
+        return {"message": f"🚫 {len(done)} ta taklif rad etildi.", "items": [dict(x) for x in self.suggest]}
+
+    async def teach(self, message):
+        self._hit("teach", message)
+        if self.gate is not None:
+            await self.gate.wait()
+        reply = f"✅ Yozib qo'ydim: <i>{message}</i>"
+        self.history += [{"role": "user", "content": message, "created_at": TS},
+                         {"role": "assistant", "content": reply, "created_at": TS}]
+        self.kb += f"\n- {message}"
+        return reply
+
+    async def teach_history(self):
+        self._hit("teach_history")
+        return [dict(x) for x in self.history]
+
+    async def teach_clear(self):
+        self._hit("teach_clear")
+        self.history = []
+        return "🧹 O'qitish suhbati tozalandi."
+
+    async def undo(self):
+        self._hit("undo")
+        return "↩️ Oxirgi o'zgarish qaytarildi. Bazadan chiqib ketgan 2 ta taklif yana /takliflar ro'yxatiga qaytdi."
+
+    async def knowledge(self):
+        self._hit("knowledge")
+        return {"content": self.kb, "placeholders": [ln.strip() for ln in self.kb.splitlines() if "TO'LDIRING" in ln]}
+
+    async def coach(self):
+        self._hit("coach")
+        return [dict(x) for x in self.coach_reports]
+
+    async def coach_run(self, days):
+        self._hit("coach_run", days)
+        if self.gate is not None:
+            await self.gate.wait()
+        if self.error:
+            raise self.error
+        if days == 30:
+            return {"ok": False, "message": "Maslahat uchun ma'lumot kam."}
+        text = f"📈 <b>Maslahat</b> ({days} kun)\n1. Javob tezligini oshiring"
+        self.coach_reports.insert(0, {"id": 3, "kind": "manual", "days": days, "text": text, "created_at": TS})
+        return {"ok": True, "text": text, "suggestions": 2}
+
+    async def diagnostics(self):
+        self._hit("diagnostics")
+        return ("🩺 <b>Tekshiruv</b> — TTA Instagram bot v4.5.0\n\n✅ Instagram: ulangan\n✅ Claude: ishlayapti\n"
+                "Kalit: " + FAKE_KEY)
+
+    async def fill(self):
+        self._hit("fill")
+        if self.gate is not None:
+            await self.gate.wait()
+        reply = "🧩 Bazada 1 ta bo'sh joy bor. <b>1-savol:</b> Kompyuter kursi qancha davom etadi?"
+        self.history += [{"role": "user", "content": "[To'ldirish rejimi]", "created_at": TS},
+                         {"role": "assistant", "content": reply, "created_at": TS}]
+        return reply
+
+    # ---- sinov suhbati
+    async def test_state(self):
+        self._hit("test_state")
+        return {"active": self.test is not None, "history": [dict(m) for m in self.test or []]}
+
+    async def test_start(self):
+        self._hit("test_start")
+        self.test = []
+        return "🧪 Sinov chati boshlandi. Endi o'zingiz MIJOZ bo'lib yozing. Tugatish: /test_tugat"
+
+    async def test_message(self, message):
+        self._hit("test_message", message)
+        if self.gate is not None:
+            await self.gate.wait()
+        if self.ai_down:
+            return {"ok": False, "text": "⚠️ <b>Claude ishlamayapti</b>: hisobda mablag' tugagan", "reply": "", "actions": []}
+        reply = "Kurslarimiz bepul — vaucher bilan. Telefon raqamingizni qoldirasizmi?"
+        self.test = (self.test or []) + [{"role": "user", "content": message}, {"role": "assistant", "content": reply}]
+        return {"ok": True, "text": f"🤖 {reply}\n\n⚙️ Lid saqlanadi", "reply": reply,
+                "actions": ["Mijozdan <b>telefon</b> so'raladi", ""]}
+
+    async def test_fix(self, correction):
+        self._hit("test_fix", correction)
+        if not self.test:
+            return {"ok": False, "again": "",
+                    "text": "Sinov chatida hali xabar yo'q. Avval mijoz sifatida biror narsa yozing."}
+        reply = f"Tuzatilgan javob: {correction}"
+        self.test[-1] = {"role": "assistant", "content": reply}
+        self.kb += f"\n- {correction}"
+        note = "✅ <b>Narx</b> bo'limini yangiladim."
+        self.history += [
+            {"role": "user", "created_at": TS,
+             "content": f"[Sinov chati]\nMijoz xabari: «Narxi?»\nBot javobi: «…»\nEgasining tuzatishi: {correction}"},
+            {"role": "assistant", "content": note, "created_at": TS}]
+        return {"ok": True, "text": note, "again": f"🔁 Endi o'sha savolga bot shunday javob beradi:\n\n🤖 {reply}"}
+
+    async def tests(self):
+        self._hit("tests")
+        if self.gate is not None:
+            await self.gate.wait()
+        if self.error:
+            raise self.error
+        return ("🧪 Sinov: 2 ta savol\n\n1. 👤 Narxi qancha?\n   🤖 Kurslar bepul\n\n2. 👤 Manzil?\n   🤖 Yashnobod\n\n"
+                "Javob yoqmasa — to'g'risini shu yerga yozing, bazaga kiritaman.")
+
+    # ---- sozlamalar, loglar, zaxira, Excel
+    def _rt(self):
+        return [dict(x) for x in self.rt]
+
+    async def settings(self):
+        self._hit("settings")
+        return self._rt()
+
+    async def settings_set(self, key, value):
+        self._hit("setting", key, value)
+        item = next((x for x in self.rt if x["key"] == key), None)
+        if item is None:
+            return {"message": f"Bunday sozlama yo'q: {key}. Ro'yxat: /sozlama", "items": self._rt()}
+        if item["kind"] == "bool":
+            if value not in ("ha", "yo'q"):
+                return {"message": f"⚠️ {key}: «ha» yoki «yo'q» yozing", "items": self._rt()}
+            raw, shown = value == "ha", value
+        elif item["kind"] == "int":
+            if not value.lstrip("-").isdigit():
+                return {"message": f"⚠️ {key}: butun son yozing", "items": self._rt()}
+            if not 0 <= int(value) <= 100000:
+                return {"message": f"⚠️ {key}: 0 dan 100000 gacha bo'lishi kerak", "items": self._rt()}
+            raw, shown = int(value), value
+        else:
+            raw, shown = value, value or "—"
+        item.update(raw=raw, value=shown, changed=True)
+        return {"message": f"✅ {key} = {shown}\n{item['label']}", "items": self._rt()}
+
+    async def settings_reset(self, key):
+        self._hit("setting_reset", key)
+        item = next((x for x in self.rt if x["key"] == key), None)
+        if item is None:
+            return {"message": f"Bunday sozlama yo'q: {key}", "items": self._rt()}
+        item.update(value=item["default"], changed=False,
+                    raw=item["default"] == "ha" if item["kind"] == "bool" else item["default"].replace("—", ""))
+        return {"message": f"↩️ {key} standart qiymatga qaytdi: {item['default']}", "items": self._rt()}
+
+    async def logs(self):
+        self._hit("logs")
+        return ["21.10 10:14:02 WARN instagram: Meta chegarasi yaqin: 80%",
+                "21.10 10:15:40 ERRO handlers: javob yuborilmadi | ClientError: token=EAAGm0PX4ZCpsBAKZCtest",
+                "tartibsiz qator " + "x" * 700]
+
+    async def backup(self):
+        self._hit("backup")
+        return "💾 Zaxira nusxa olindi: data/backups/instabot-20261021-1015.db"
+
+    async def leads_xlsx(self, days):
+        self._hit("xlsx", days)
+        return b"PK\x03\x04" + b"lidlar" * 20
 
 
 def connect(env, fake=None):
@@ -425,7 +676,7 @@ def test_instagram_in_mini_app(tmp_path):
                 text = await page.evaluate("document.querySelector('#screen').textContent")
                 assert "@talim_akademiyasi" in text and "12 ta suhbat" in text and "Lidlar holati" in text
                 tabs = await page.evaluate("[...document.querySelectorAll('.tab')].map((t) => t.dataset.tab)")
-                assert tabs == ["ig-home", "ig-chats", "ig-ask", "ig-leads", "choose"]
+                assert tabs == ["ig-home", "ig-chats", "ig-ask", "ig-leads", "ig-bot", "choose"]
                 async with page.expect_response(lambda r: r.url.endswith("/api/ig/pause")):
                     await page.evaluate("document.querySelector('[data-igtoggle=pause]').click()")
                 await page.wait_for_function("document.querySelector('#toast').textContent.includes('to\\'xtatildi')")

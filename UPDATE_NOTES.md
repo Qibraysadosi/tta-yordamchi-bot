@@ -1,6 +1,8 @@
-🔧 v1.24.1 — Lidlar va navbat: serverdagi haqiqiy ma'lumot bo'yicha tuzatishlar
-• Belgilanmagan lidlar — so'nggi 7 kun bitta ro'yxatda (Lidlar → «Belgilanmagan — so'nggi 7 kun»): kunma-kun qidirmasdan, telefon raqami bilan; lidni ochib qo'ng'iroq qilasiz va natijasini belgilaysiz
-• Qayta qo'ng'iroq navbati endi faqat dolzarblarini ko'rsatadi: vaqti o'tganiga 7 kundan oshgan va'dalar «Eskirgan»ga o'tadi (bazada turadi), vaqti o'tganlar ichida eng yangilari tepada. /qayta ham shunday
-• Eslatmalar operatorlarga yetmayotgan bo'lsa (operator botda «Start» bosmagan) — ilovada ogohlantirish va «Bot havolasini yuborish» tugmasi: havolani operatorlar guruhiga bir bosishda ulashasiz
-• Yana → Operatorlar: nechta operator eslatma olishi ko'rinadi
-• Serverda Telegram'siz yangilash va faqat o'qiydigan tekshiruv skriptlari (scripts/server_update.py, scripts/server_smoke.py)
+📷 v1.25.0 — Instagram botini ilovadan boshqarish (Mini App → Instagram → Bot)
+• O'qitish suhbati: oddiy so'z bilan yozasiz — bot bilimlar bazasini o'zi yangilaydi; «Bo'sh joylarni to'ldirish», «Oxirgi o'zgarishni qaytarish»
+• Sinov suhbati: mijoz bo'lib yozasiz (Instagram'ga hech narsa ketmaydi), javob yoqmasa «✏️ Javobni tuzatish» — baza yangilanadi va bot qayta javob beradi; «🧪 Sinov savollari»
+• Takliflar (bazaga qo'shish / rad etish), Bilimlar bazasi (ko'rish, to'ldirilmagan joylar), Hisobot (24 soat / 7 / 30 kun)
+• AI tahlil va Maslahatchi — natija 1–3 daqiqada shu chatga keladi, ilovani yopib qo'ysangiz ham
+• Sozlamalar: Instagram botining modeli, kunlik limit, ish vaqti, imkoniyatlari — ilovadan; Tekshiruv, Loglar, Zaxira nusxa
+• Umumiy: pauzadan keyin kutayotganlarga «Javob berish» / «O'tkazib yuborish», bugungi limitni olib tashlash; Suhbatda mijozni bloklash; Lidlar → Excel
+• Tekshirish: /yangilash github → Ilova → Instagram → pastda yangi «Bot» tabi

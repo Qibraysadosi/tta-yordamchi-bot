@@ -1006,6 +1006,7 @@ class ReportService:
     async def stop(self) -> None:
         await self.vouchers.stop()
         await self.advisor.stop()
+        await self.instagram.stop()
         if self._task is not None and not self._task.done():
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):

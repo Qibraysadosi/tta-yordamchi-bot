@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from test_flow import OWNER, run
+from test_instagram_v121 import connect
 from test_leads_v124 import week
 from test_webapp import TOKEN
 
@@ -35,6 +36,23 @@ def test_smoke_script_matches_api(tmp_path, monkeypatch, capsys):
             assert "XATO" not in out and "shakl kutilmagan" not in out
             assert "/api/report/leads | mode:day" in out and "/api/report/callbacks | view:active total:2 active:2 stale:0" in out
             for secret in (TOKEN, "+998", "Aziza", "Nodira"):  # maxfiy qiymat, telefon va ismlar chiqmaydi
+                assert secret not in out
+            assert "Instagram bo'limi yopiq" in out
+
+            # Instagram boti ulangan: v1.25 manzillari ham — faqat sonlar va uzunliklar
+            connect(api.env)
+            smoke.problems.clear()
+            code = await asyncio.to_thread(smoke.main)
+            out = capsys.readouterr().out
+            sys.stdout.write(out)
+            assert code == 0 and "XATO" not in out and "shakl kutilmagan" not in out, out
+            for line in ("/api/ig/bot | account~17 version~5 paused:False ai_down:False suggestions:3 placeholders:1",
+                         "/api/ig/suggestions | items[3]", "/api/ig/teach | placeholders:1 items[2]",
+                         "/api/ig/coach | busy:False items[2]", "/api/ig/knowledge | content~",
+                         "/api/ig/test | active:False items[0]", "/api/ig/settings | groups[4] total:7 changed:2",
+                         "/api/ig/logs | items[3] errors:1 warnings:1"):
+                assert line in out, line
+            for secret in (TOKEN, "+998", "Malika", "malika_01", "Massaj", "talim_akademiyasi", "chegarasi", "claude-sonnet"):
                 assert secret not in out
         finally:
             await api.close()

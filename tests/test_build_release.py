@@ -313,6 +313,18 @@ def test_secret_scan_catches_github_tokens(release, token):
     assert mod.scan_secrets(PROJECT / "README.md", f"token: {token}\n".encode()) is not None
 
 
+@pytest.mark.parametrize("token", [
+    "sk-proj-" + "A1b2C3d4" * 6, "sk-svcacct-" + "A1b2_C3d4-" * 5, "AIzaSy" + "A1b2C3d4_" * 3 + "A1b2C3",
+])
+def test_secret_scan_catches_backup_ai_keys(release, token):
+    """v1.22: OpenAI loyiha kalitlari va Google (Gemini) kaliti ham arxivga tushmaydi."""
+    mod, _ = release
+    assert mod.scan_secrets(PROJECT / "README.md", f"kalit: {token}\n".encode()) is not None
+    filled = f"# izoh\nOPENAI_API_KEY=\nANTHROPIC_BACKUP_KEYS={token}\n".encode()
+    assert "ANTHROPIC_BACKUP_KEYS" in mod.scan_secrets(PROJECT / ".env.example", filled)
+    assert mod.scan_secrets(PROJECT / ".env.example", (PROJECT / ".env.example").read_bytes()) is None
+
+
 # ----------------------------------------------------------------------------- repo aniqlash
 
 @pytest.mark.parametrize("remote", [

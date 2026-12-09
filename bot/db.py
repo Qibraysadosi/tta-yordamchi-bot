@@ -342,6 +342,8 @@ MIGRATIONS = {
     "rp_vouchers": {"voucher_no": "TEXT NOT NULL DEFAULT ''"},  # v1.16.1: vaucher raqami (masalan, 261-190757)
     "rp_statuses": {"retry_minutes": "INTEGER NOT NULL DEFAULT 0"},  # v1.17: shu statusdan keyin qayta qo'ng'iroq (daqiqa)
     "rp_voucher_events": {"void": "INTEGER NOT NULL DEFAULT 0"},  # v1.21.1: 1 — sanalmaydi (o'chirilmaydi, tarix qoladi)
+    # v1.22: javobni bergan kalit — «» asosiy Claude kaliti, «openai:abcd» kabi belgi — zaxira (bot/providers.py)
+    "usage_log": {"provider": "TEXT NOT NULL DEFAULT ''"},
 }
 TITLE_LIMIT = 48
 
@@ -772,9 +774,13 @@ class Database:
     async def log_usage(
         self, user_id: int, model: str, numbers: dict[str, int], cost: float, *, estimated: bool = False
     ) -> None:
+        """Bitta chaqiruv sarfi. Javobni zaxira AI bergan bo'lsa (v1.22), sonlar (models.Usage) haqiqiy model va
+        kalit belgisini o'zi bilan olib keladi — so'ralgan Claude modeli o'rniga shular yoziladi."""
+        model = getattr(numbers, "model", "") or model
+        provider = getattr(numbers, "provider", "") or ""
         await self._conn.execute(
             "INSERT INTO usage_log (user_id, model, input, output, thinking, cache_write, cache_read, searches,"
-            " cost, estimated, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " cost, estimated, created_at, provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 user_id,
                 model,
@@ -787,6 +793,7 @@ class Database:
                 round(cost, 6),
                 int(estimated),
                 _now(),
+                provider,
             ),
         )
         await self._conn.commit()
@@ -799,13 +806,24 @@ class Database:
             row = await cur.fetchone()
         return float(row[0]), int(row[1])
 
-    async def spend_all(self, since: datetime = EPOCH) -> tuple[float, int]:
-        """Barcha foydalanuvchilar sarfi (kredit hammaga umumiy)."""
+    async def spend_all(self, since: datetime = EPOCH, *, backup: bool | None = None) -> tuple[float, int]:
+        """Barcha foydalanuvchilar sarfi (kredit hammaga umumiy). backup: None — hammasi; False — faqat asosiy Claude
+        kaliti (oylik kredit shundan sanaladi); True — faqat zaxira kalitlar (v1.22)."""
+        where = "" if backup is None else (" AND provider <> ''" if backup else " AND provider = ''")
         async with self._conn.execute(
-            "SELECT COALESCE(SUM(cost), 0), COUNT(*) FROM usage_log WHERE created_at >= ?", (_iso(since),)
+            f"SELECT COALESCE(SUM(cost), 0), COUNT(*) FROM usage_log WHERE created_at >= ?{where}", (_iso(since),)
         ) as cur:
             row = await cur.fetchone()
         return float(row[0]), int(row[1])
+
+    async def spend_by_provider(self, since: datetime = EPOCH) -> dict[str, tuple[float, int]]:
+        """Kalitlar bo'yicha sarf: {«» | «openai:abcd» …: (summa, so'rovlar)}."""
+        async with self._conn.execute(
+            "SELECT provider, COALESCE(SUM(cost), 0), COUNT(*) FROM usage_log WHERE created_at >= ? GROUP BY provider",
+            (_iso(since),),
+        ) as cur:
+            rows = await cur.fetchall()
+        return {str(row[0] or ""): (float(row[1]), int(row[2])) for row in rows}
 
     async def spend_by_user(self, since: datetime) -> list[tuple[int, float, int]]:
         async with self._conn.execute(

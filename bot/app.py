@@ -18,7 +18,7 @@ from aiogram.exceptions import (
 )
 from aiogram.types import BotCommandScopeChat, MenuButtonDefault, MenuButtonWebApp, User, WebAppInfo
 
-from . import branding, reports, scheduler, webapp
+from . import aikeys, branding, envfile, reports, scheduler, webapp
 from .claude import ClaudeService
 from .config import ConfigError, Settings, load_settings
 from .db import Database
@@ -72,7 +72,24 @@ def build_claude(settings: Settings) -> ClaudeService:
         search_city=settings.search_city,
         search_country=settings.search_country,
         timezone=settings.timezone,
+        # v1.22 — zaxira AI: asosiy kalit ishlamasa navbat bilan zaxira Claude → OpenAI → Gemini
+        backups=settings.ai_backups,
+        openai_models=settings.openai_models,
+        gemini_models=settings.gemini_models,
+        retry_minutes=settings.ai_retry_minutes,
+        backup_stream=settings.ai_backup_stream,
+        base_urls={kind: url for kind, url in (("openai", settings.openai_base_url), ("gemini", settings.gemini_base_url))
+                   if url},
     )
+
+
+def owner_notifier(bot: Bot, owner_ids: frozenset[int]):
+    """AI kalitlari navbati (bot/providers.py) egasiga shu orqali xabar beradi: zaxiraga o'tildi, asosiyga qaytildi."""
+    async def notify(text: str) -> None:
+        for owner_id in sorted(owner_ids):
+            with contextlib.suppress(TelegramAPIError):
+                await bot.send_message(owner_id, text, parse_mode="HTML")
+    return notify
 
 
 async def connect(bot: Bot, owner_ids: frozenset[int] = frozenset(), attempts: int = CONNECT_ATTEMPTS) -> User:
@@ -195,6 +212,11 @@ async def run() -> bool:
     for name in ("httpx", "httpcore", "httpx2", "httpcore2"):
         logging.getLogger(name).setLevel(logging.WARNING)
 
+    # .env qayta o'qiladi (fayl ustun): bot o'zi yozgan sozlamalar — masalan, /ai_kalit bilan qo'shilgan zaxira kalit —
+    # konteynerni qayta yaratmasdan ham kuchga kiradi
+    refreshed = envfile.load()
+    if refreshed:
+        log.info(".env dan yangilangan sozlamalar: %s ta", len(refreshed))
     settings = load_settings()
     db = await Database.open(settings.db_path)
     # Baza ochilgach har qanday xato ham uni yopsin: aks holda aiosqlite oqimi jarayonni osib qo'yadi
@@ -214,6 +236,8 @@ async def run() -> bool:
             github=GitHubClient(settings.github_repo, settings.github_token, settings.github_branch) if settings.github_repo else None,
         )
         bot = Bot(settings.telegram_token, default=DefaultBotProperties(link_preview_is_disabled=True))
+        claude.chain.notify = owner_notifier(bot, settings.owner_ids)
+        await aikeys.restore_prefer(ctx)
         dp = build_dispatcher(ctx)
         me = await connect(bot, settings.owner_ids)
         ctx.reports.set_bot_info(me)
@@ -231,6 +255,10 @@ async def run() -> bool:
             )
         if missing_libraries():
             log.warning("Kutubxonalar yo'q: %s (pip install -r requirements.txt)", ", ".join(missing_libraries()))
+        backups = claude.chain.backups
+        log.info("Zaxira AI: %s", ", ".join(p.title for p in backups) if backups else "yo'q (/ai_kalit bilan qo'shiladi)")
+        if settings.ai_problem:
+            log.warning("Zaxira AI sozlamasi: %s", settings.ai_problem)
         try:
             await branding.apply_profile(bot, db)  # tavsif va profil rasmi (faqat o'zgarganda)
         except Exception:  # noqa: BLE001 — ko'rinish botning ishlashiga xalaqit bermasin
@@ -262,5 +290,5 @@ async def run() -> bool:
             await bot.session.close()
         if claude is not None:
             with contextlib.suppress(Exception):
-                await claude.client.close()
+                await claude.close()
     return ctx.restart_requested

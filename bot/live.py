@@ -12,6 +12,7 @@ from aiogram.enums import ChatAction, ParseMode
 from aiogram.exceptions import AiogramError, TelegramBadRequest, TelegramRetryAfter
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, ReplyParameters
 
+from .models import label
 from .tgformat import preview
 
 log = logging.getLogger(__name__)
@@ -58,6 +59,11 @@ class LiveMessage:
     # ---- StreamListener ----
     async def on_message_start(self, model: str, usage: Any) -> None:
         self.start_usage = usage
+        shown = label(model)
+        if shown != self.model_label:  # v1.22: zaxira AI javob beryapti — holat qatorida haqiqiy model
+            self.model_label = shown
+            if not self.text:
+                self.status = f"🧠 {shown} o'ylayapti…"
 
     async def on_thinking(self) -> None:
         if not self.text:

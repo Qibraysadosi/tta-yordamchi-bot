@@ -131,6 +131,9 @@ a { color: var(--link); }
 .tile.admin { background: var(--tile-admin); }
 .tile.template { background: var(--tile-template); }
 .tile.backup { background: var(--tile-backup); }
+.tile.ai-claude { background: #d97757; }
+.tile.ai-openai { background: #10a37f; }
+.tile.ai-gemini { background: #4285f4; }
 .tile.docx { background: #2563eb; }
 .tile.xlsx { background: #059669; }
 .tile.pptx { background: #ea580c; }
@@ -317,6 +320,16 @@ a { color: var(--link); }
 .lock h1 { font-size: 22px; margin: 0 0 8px; }
 .lock p { color: var(--hint); margin: 0; }
 .note { font-size: 13px; color: var(--hint); margin: 8px 12px 0; }
+/* --- ogohlantirish bloki (v1.22: AI kalitlari) --- */
+.callout {
+  display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; margin-top: 12px; border-radius: var(--radius);
+  background: color-mix(in srgb, var(--brand) 10%, var(--surface)); font-size: 14px; line-height: 1.4;
+}
+.callout .ic { width: 20px; height: 20px; flex: none; margin-top: 1px; color: var(--link); }
+.callout.warn { background: color-mix(in srgb, var(--warn) 16%, var(--surface)); }
+.callout.warn .ic { color: #b45309; }
+:root[data-theme="dark"] .callout.warn .ic { color: #fbbf24; }
+.sheet-title .badge { font-size: 12px; }
 .badge { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--brand) 14%, transparent); color: var(--link); font-weight: 600; margin-left: 6px; vertical-align: middle; }
 .badge.ok { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
 .badge.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: #b45309; }

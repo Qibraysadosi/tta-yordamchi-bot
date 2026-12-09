@@ -243,7 +243,7 @@
     if (state.route === 'choose') fn = renderChooser;
     else if (state.section === 'report') fn = report().render[state.route];
     else if (state.section === 'ig') fn = insta().render[state.route];
-    else fn = { home: renderHome, history: state.param ? renderConversation : renderHistory, files: renderFiles, stats: renderStats, admin: renderAdmin }[state.route];
+    else fn = { home: renderHome, history: state.param ? renderConversation : renderHistory, files: renderFiles, stats: renderStats, admin: state.param === 'ai' ? renderAdminAI : renderAdmin }[state.route];
     try {
       await fn(live);
     } catch (e) {
@@ -530,7 +530,8 @@
       html += '<div class="section"><div class="section-h">Barcha foydalanuvchilar</div><div class="group">' +
         '<div class="meter-row"><div class="k"><span>Kredit, ' + since + ' dan</span><span>' + money(e.cycle) + (b.monthly > 0 ? ' / $' + b.monthly : '') + '</span></div><div class="bar"><i style="width:' + pct + '%"></i></div></div>' +
         e.by_user.map((u) => '<div class="hbar"><span class="name" title="' + esc(u.name) + '">' + esc(u.name) + '</span><span class="track"><i style="width:' + Math.max(2, u.cost / maxUser * 100) + '%"></i></span><span class="num">' + money(u.cost) + '</span></div>').join('') +
-        '</div><p class="note">Bugun hammasi: ' + money(e.today) + '.' + (eco ? ' Kredit umumiy — ' + me.budget.economy_percent + '% dan keyin hamma ' + esc(me.budget.economy_model) + ' bilan ishlaydi.' : '') + '</p></div>';
+        '</div><p class="note">Bugun hammasi: ' + money(e.today) + '.' + (eco ? ' Kredit umumiy — ' + me.budget.economy_percent + '% dan keyin hamma ' + esc(me.budget.economy_model) + ' bilan ishlaydi.' : '') +
+        (e.backup_requests ? ' Zaxira AI: ' + money(e.backup) + ' (' + e.backup_requests + ' so\'rov) — oylik kreditga kirmaydi.' : '') + '</p></div>';
     }
     html += '<div class="section"><div class="group">' + toggleRow('cost', 'coins', 'Javob ostida narx', 'har javobda sarf ko\'rinadi', 'show_cost', data.show_cost) + '</div></div>';
     $screen.innerHTML = html;
@@ -565,6 +566,7 @@
       row('admin', 'shield', 'Versiya', a.github_repo ? 'yangilash: pastdagi GitHub qatori yoki chatda /yangilash' : 'yangilash: chatda /yangilash → .zip', '<span class="value">v' + esc(a.version || '?') + '</span>', 'none') +
       (a.github_repo ? row('admin', 'download', 'GitHub\'dan yangilash', esc(a.github_repo) + (a.update_check ? ' · har kuni tekshiriladi' : '') + ' — so\'nggi versiyani yuklab, tasdiqni chatga yuboradi', '<span class="value">yuklash</span>' + chev(), 'github') : '') +
       row('template', 'key', 'Kirish paroli', a.password_set ? 'o\'rnatilgan' : 'o\'rnatilmagan — yangi odam kira olmaydi', '<span class="value">' + (a.password_set ? 'o\'zgartirish' : 'o\'rnatish') + '</span>' + chev(), 'password') +
+      aiRow(a.ai || { backups: [] }) +
       '<div class="meter-row"><div class="k"><span>Kredit sarfi, ' + when(b.cycle_start ? b.cycle_start + 'T00:00:00' : '') + '</span><span>' + money(b.used_all) + (b.monthly > 0 ? ' / $' + b.monthly + ' (' + Math.round(b.percent) + '%)' : '') + '</span></div><div class="bar"><i style="width:' + pct + '%"></i></div></div>' +
       '</div>' +
       rulesSection(a.rules || { items: [], total: 0, limit: 3000 }) +
@@ -578,6 +580,87 @@
       '</div><p class="note">Qaytish tasdig\'i chatga keladi — bot 10–30 soniyaga qayta ishga tushadi.</p></div>' +
       '<p class="note">Egalar: ' + a.owner_ids.join(', ') + ' · standart model: ' + esc(a.default_model) + '</p>';
   }
+  // ------------------------------------------------------------ ADMIN → AI KALITLARI (v1.22)
+  const AI_ICON = { claude: 'sparkles', openai: 'cpu', gemini: 'globe' };
+  function aiRow(ai) {
+    const n = ai.backups.length;
+    const sub = ai.first_down ? '⚠️ ' + (ai.serving ? 'hozir zaxira AI javob beryapti' : 'hech bir kalit ishlamayapti')
+      : n ? 'zaxira: ' + (ai.kinds || []).join(', ') : 'zaxira yo\'q — kredit tugasa bot to\'xtaydi';
+    return row('ai-claude', 'sparkles', 'AI kalitlari', esc(sub), '<span class="value">' + (n ? n + ' ta zaxira' : 'qo\'shish') + '</span>' + chev(), 'go', 'data-to="admin/ai"');
+  }
+  function aiState(p) {
+    if (p.down) return ['bad', 'ishlamayapti'];
+    if (p.ok || p.main) return ['ok', 'ishlayapti'];
+    if (p.last_error) return ['warn', 'xato bergan'];
+    return ['', 'tayyor'];
+  }
+  const aiTitle = (t) => esc(t).replace(' …', '&nbsp;…');  // «OpenAI …7Q2k» qator oxirida bo'linmasin
+  function aiSub(p) {  // qisqa qator: holat yoki shu davrdagi sarf (modellar — kalit panelida)
+    if (p.down) return p.reason || 'ishlamayapti';
+    const role = p.main ? 'asosiy kalit' : 'zaxira';
+    return p.requests ? role + ' · ' + money(p.spend) : p.main ? role : role + ' · ishlatilmagan';
+  }
+  async function renderAdminAI(live) {
+    const back = '<button class="back" data-action="back">' + icon('chevronLeft') + 'Admin</button>';
+    $screen.innerHTML = back + '<div class="title">AI kalitlari</div>' + skeleton(4);
+    const data = await api('api/admin/ai');
+    if (!live()) return;
+    state.cache.ai = data;
+    const list = data.providers;
+    const first = list[0];
+    const serving = list.find((p) => !p.down);
+    let banner = '';
+    if (first && first.down) {
+      banner = '<div class="callout warn">' + icon('alert') + '<div><b>' + aiTitle(first.title) + ' ishlamayapti</b> — ' + esc(first.reason) + '. ' +
+        (serving ? 'Javoblarni hozir <b>' + aiTitle(serving.title) + '</b> beryapti.' : 'Ishlaydigan zaxira kalit yo\'q — bot javob bera olmayapti.') +
+        ' Qayta sinov ≈' + Math.max(1, Math.round(first.retry_in / 60)) + ' daqiqadan keyin.</div></div>';
+    } else if (!data.backups) {
+      banner = '<div class="callout">' + icon('info') + '<div>Zaxira kalit yo\'q. Claude kreditida pul tugasa, bot javob bera olmay qoladi. Zaxira qo\'shsangiz — o\'zi boshqa AI bilan ishlab ketadi: internet qidiruvi, PDF va fayllar bilan.</div></div>';
+    }
+    $screen.innerHTML = back +
+      '<div class="title">AI kalitlari<small>Birinchi kalit javob bermasa, bot navbat bilan keyingisiga o\'tadi va u tuzalgach o\'zi qaytadi</small></div>' +
+      banner +
+      '<div class="section"><div class="section-h">Navbat</div><div class="group">' +
+      list.map((p) => {
+        const st = aiState(p);
+        return row('ai-' + p.kind, AI_ICON[p.kind] || 'cpu', p.n + '. ' + aiTitle(p.title) + (p.preferred ? '<span class="badge">birinchi</span>' : ''), esc(aiSub(p)),
+          '<span class="badge ' + st[0] + '">' + st[1] + '</span>' + chev(), 'ai-open', 'data-id="' + esc(p.id) + '"');
+      }).join('') +
+      (data.backups < data.limit ? row('template', 'plus', 'Zaxira kalit qo\'shish', 'OpenAI, Gemini yoki boshqa akkauntdagi Claude kaliti', chev(), 'ai-add') : '') +
+      '</div>' + (data.problem ? '<p class="note">⚠️ .env: ' + esc(data.problem) + '</p>' : '') + '</div>' +
+      '<div class="btn-row"><button class="btn secondary" data-action="ai-test">' + icon('listCheck') + 'To\'liq sinov</button></div>' +
+      (list.some((p) => p.down) ? '<div class="btn-row"><button class="btn ghost" data-action="ai-recheck">' + icon('refresh') + 'Hozir qayta tekshirish</button></div>' : '') +
+      '<p class="note">To\'liq sinov har kalitni haqiqiy so\'rovlar bilan tekshiradi: matn, internet qidiruvi, vositalar va PDF. Natija chatga yoziladi (1–3 daqiqa, bir necha sent).</p>' +
+      (data.backup_requests ? '<p class="note">Shu davrda zaxira AI sarfi: ' + money(data.backup_spend) + ' (' + data.backup_requests + ' so\'rov) — oylik Claude kreditiga kirmaydi.</p>' : '') +
+      '<p class="note">Ishlamay qolgan kalit har ' + data.retry_minutes + ' daqiqada qayta sinaladi. Zaxira AI javob berganda savol va fayllar o\'sha xizmatga (OpenAI yoki Google) yuboriladi. Kalitlar serverdagi .env faylida turadi — bu yerda va chatda faqat oxirgi 4 belgisi ko\'rinadi. Chatda: /ai_kalit.</p>';
+  }
+  function aiKeySheet(p) {
+    const st = aiState(p);
+    const lines = [];
+    if (p.down) lines.push('Sabab: ' + (p.reason || 'noma\'lum') + ' · qayta sinov ≈' + Math.max(1, Math.round(p.retry_in / 60)) + ' daqiqadan keyin');
+    else if (p.last_error) lines.push('Oxirgi xato: ' + p.last_error);
+    if (p.models && p.models.length) lines.push('Modellar (arzon / o\'rta / kuchli): ' + p.models.join(' / '));
+    else if (!p.main) lines.push('Boshqa akkauntdagi Claude kaliti — modellar o\'sha.');
+    if (p.requests) lines.push('Shu davrda: ' + money(p.spend) + ' · ' + p.requests + ' so\'rov');
+    openSheet('<h3 class="sheet-title">' + aiTitle(p.title) + '<span class="badge ' + st[0] + '">' + st[1] + '</span></h3>' +
+      '<p class="sheet-sub">' + (lines.length ? lines.map(esc).join('<br>') : (p.main ? 'Asosiy kalit — serverdagi .env faylida (ANTHROPIC_API_KEY).' : 'Zaxira kalit — birinchi kalit ishlamaganda ishlatiladi.')) + '</p>' +
+      '<div class="group">' +
+      row('template', 'listCheck', 'Shu kalitni sinash', 'matn, qidiruv, vositalar, PDF — natija chatga', '', 'ai-test', 'data-id="' + esc(p.id) + '"') +
+      (!p.first && !p.main ? row('model', 'bolt', 'Birinchi qilish', 'savollar avval shu kalitga boradi', '', 'ai-prefer', 'data-id="' + esc(p.id) + '"') : '') +
+      (p.preferred ? row('model', 'rotate', 'Standart tartibga qaytarish', 'birinchi — yana Claude (asosiy)', '', 'ai-prefer', 'data-id=""') : '') +
+      (p.main ? '' : '<button class="row danger" data-action="ai-remove" data-id="' + esc(p.id) + '"><span class="tile cost">' + icon('trash') + '</span><span class="body"><div class="label">Olib tashlash</div><div class="sub">navbatdan va serverdagi .env dan</div></span></button>') +
+      '</div>');
+  }
+  function aiAddSheet() {
+    const kinds = (state.cache.ai && state.cache.ai.kinds) || [];
+    openSheet('<h3 class="sheet-title">Zaxira kalit</h3><p class="sheet-sub">Kalit bitta qisqa so\'rov bilan tekshiriladi va serverdagi .env fayliga yoziladi.</p>' +
+      '<form data-form="ai-key"><div class="field"><label>API kalit</label><input name="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" minlength="20" maxlength="300" required placeholder="sk-… yoki AIza…"></div>' +
+      '<div class="field"><label>Turi</label><select name="kind"><option value="">Avto aniqlash</option>' + kinds.map((k) => '<option value="' + esc(k.id) + '">' + esc(k.title) + '</option>').join('') + '</select></div>' +
+      '<button class="btn" type="submit">Tekshirish va qo\'shish</button></form>' +
+      '<p class="note">Kalit olish: OpenAI — platform.openai.com → API keys; Gemini — aistudio.google.com → Get API key; Claude — platform.claude.com → API keys (boshqa akkaunt). Hisobda mablag\' bo\'lishi kerak.</p>',
+      (el) => el.querySelector('input').focus());
+  }
+
   function rulesSection(r) {
     // v1.19: egasi belgilagan ish qoidalari — botdagi hamma AI amal qiladi
     return '<div class="section"><div class="section-h">Ish qoidalari · ' + r.items.length + ' ta · ' + r.total + '/' + r.limit + ' belgi</div>' +
@@ -644,6 +727,12 @@
         if (tg && tg.openLink) tg.openLink(link.url); else window.open(link.url, '_blank');
       }),
       'file-delete': () => guard(async () => { await api('api/files/' + id, { method: 'DELETE' }); closeSheet(); toast('Fayl o\'chirildi'); render(); }),
+      'ai-open': () => { const p = ((state.cache.ai || {}).providers || []).find((x) => x.id === id); if (p) aiKeySheet(p); },
+      'ai-add': aiAddSheet,
+      'ai-test': () => guard(async () => { const r = await api('api/admin/ai/test', { method: 'POST', body: id ? { id } : {} }); closeSheet(); notify('success'); toast(r.message); }),
+      'ai-recheck': () => guard(async () => { await api('api/admin/ai/recheck', { method: 'POST', body: {} }); toast('Hamma kalit keyingi so\'rovda qayta sinaladi'); render(); }),
+      'ai-prefer': () => guard(async () => { const r = await api('api/admin/ai/prefer', { method: 'POST', body: { id: id || '' } }); closeSheet(); notify('success'); toast(r.message); render(); }),
+      'ai-remove': () => guard(async () => { await api('api/admin/ai/keys/' + encodeURIComponent(id), { method: 'DELETE' }); closeSheet(); notify('success'); toast('Kalit olib tashlandi'); render(); }),
       'open-rule': () => { const x = ((state.cache.admin && state.cache.admin.rules) || { items: [] }).items.find((r) => String(r.id) === id); if (x) ruleSheet(x); },
       'delete-rule': () => guard(async () => { await api('api/admin/rules/' + id, { method: 'DELETE' }); closeSheet(); notify('success'); toast('Qoida o\'chirildi'); render(); }),
       password: passwordSheet,
@@ -707,6 +796,14 @@
       guard(async () => { await api('api/ask', { method: 'POST', body: { text } }); form.reset(); form.querySelector('textarea').style.height = 'auto'; notify('success'); toast('Yuborildi — javob chatda yoziladi'); }).then(() => { button.disabled = false; });
     } else if (kind === 'template') {
       guard(async () => { await api('api/templates', { method: 'POST', body: { name: fd.get('name'), text: fd.get('text') } }); closeSheet(); toast('Shablon saqlandi'); render(); });
+    } else if (kind === 'ai-key') {
+      const button = form.querySelector('button[type="submit"]');
+      button.disabled = true;
+      toast('Kalit tekshirilmoqda…');
+      guard(async () => {
+        const r = await api('api/admin/ai/keys', { method: 'POST', body: { key: String(fd.get('key') || '').trim(), kind: fd.get('kind') || '' } });
+        closeSheet(); notify('success'); toast(r.message.split('\n')[0]); render();
+      }).then(() => { button.disabled = false; });
     } else if (kind === 'password') {
       guard(async () => { await api('api/admin/password', { method: 'POST', body: { password: fd.get('password') } }); closeSheet(); notify('success'); toast('Parol o\'rnatildi'); render(); });
     } else if (kind.startsWith('ig-')) {

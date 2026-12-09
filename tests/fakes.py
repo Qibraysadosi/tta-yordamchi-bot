@@ -230,3 +230,131 @@ class FakeSession(BaseSession):
 
     def clear(self) -> None:
         self.calls.clear()
+
+
+# ------------------------------------------------------------- zaxira AI (v1.22): soxta OpenAI va Gemini
+class FakeHTTP:
+    """Navbatdagi javoblarni qaytaruvchi soxta HTTP xizmati (httpx2.MockTransport uchun).
+
+    Javob: (holat, lug'at) — JSON; (200, bayt) — SSE oqimi; chaqiriladigan obyekt — httpx2.Response qaytaradi yoki
+    xato ko'taradi. So'rovlar `requests` (tana), `urls` va `headers` da yoziladi."""
+
+    def __init__(self, responses: list | None = None):
+        self.responses = list(responses or [])
+        self.requests: list[dict] = []
+        self.urls: list[str] = []
+        self.headers: list[dict] = []
+
+    async def handler(self, request: httpx2.Request) -> httpx2.Response:
+        self.requests.append(json.loads(request.content))
+        self.urls.append(str(request.url))
+        self.headers.append(dict(request.headers))
+        if not self.responses:
+            return httpx2.Response(500, json={"error": {"message": "soxta xizmatda javob qolmadi"}})
+        item = self.responses.pop(0)
+        if callable(item):
+            return item()
+        status, payload = item[0], item[1]
+        headers = item[2] if len(item) > 2 else {}
+        if status == 200 and isinstance(payload, (bytes, str)):
+            return httpx2.Response(200, headers={"content-type": "text/event-stream", **headers}, content=payload)
+        return httpx2.Response(status, json=payload, headers=headers)
+
+    @property
+    def transport(self) -> httpx2.MockTransport:
+        return httpx2.MockTransport(self.handler)
+
+
+# --- OpenAI Responses API
+def oa_text(text: str, cites: list[tuple[str, str]] | None = None) -> dict:
+    annotations = [{"type": "url_citation", "start_index": 0, "end_index": 1, "url": url, "title": title}
+                   for url, title in cites or []]
+    return {"id": "msg_1", "type": "message", "role": "assistant", "status": "completed",
+            "content": [{"type": "output_text", "text": text, "annotations": annotations}]}
+
+
+def oa_call(name: str, args: dict, call_id: str = "call_1") -> dict:
+    return {"id": "fc_1", "type": "function_call", "status": "completed", "call_id": call_id, "name": name,
+            "arguments": json.dumps(args, ensure_ascii=False)}
+
+
+def oa_search(query: str) -> dict:
+    return {"id": "ws_1", "type": "web_search_call", "status": "completed", "action": {"type": "search", "query": query}}
+
+
+def oa_reasoning(blob: str = "ENCRYPTED") -> dict:
+    return {"id": "rs_1", "type": "reasoning", "summary": [], "encrypted_content": blob}
+
+
+def oa_response(output: list[dict], *, model: str = "gpt-6.2-sol", status: str = "completed", input_tokens: int = 100,
+                cached: int = 0, output_tokens: int = 50, reasoning: int = 0, incomplete: str | None = None,
+                error: dict | None = None) -> dict:
+    return {
+        "id": "resp_1", "object": "response", "status": status, "model": model + "-2026-11-01", "output": output,
+        "error": error, "incomplete_details": {"reason": incomplete} if incomplete else None,
+        "usage": {"input_tokens": input_tokens, "input_tokens_details": {"cached_tokens": cached},
+                  "output_tokens": output_tokens, "output_tokens_details": {"reasoning_tokens": reasoning},
+                  "total_tokens": input_tokens + output_tokens},
+    }
+
+
+def oa_answer(text: str, **options) -> tuple[int, dict]:
+    return (200, oa_response([oa_text(text)], **options))
+
+
+def oa_sse(response: dict, pieces: list[str] | None = None) -> tuple[int, bytes]:
+    """Oqimli javob: matn bo'laklari (delta), oxirida to'liq `response`."""
+    events: list[dict] = [{"type": "response.created", "response": {**response, "status": "in_progress", "output": []}}]
+    for index, item in enumerate(response["output"]):
+        events.append({"type": "response.output_item.added", "output_index": index, "item": {**item, "status": "in_progress"}})
+        if item["type"] == "message":
+            for piece in pieces if pieces is not None else [item["content"][0]["text"]]:
+                events.append({"type": "response.output_text.delta", "output_index": index, "content_index": 0, "delta": piece})
+        events.append({"type": "response.output_item.done", "output_index": index, "item": item})
+    final = "response.incomplete" if response["status"] == "incomplete" else "response.completed"
+    events.append({"type": final, "response": response})
+    return (200, "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode())
+
+
+def oa_error(status: int, message: str, *, code: str | None = None, etype: str = "invalid_request_error",
+             param: str | None = None, headers: dict | None = None) -> tuple:
+    return (status, {"error": {"message": message, "type": etype, "param": param, "code": code}}, headers or {})
+
+
+# --- Gemini generateContent
+def gm_response(parts: list[dict], *, finish: str = "STOP", prompt: int = 100, cached: int = 0, output: int = 50,
+                thoughts: int = 0, grounding: dict | None = None, model: str = "gemini-4-hydrogen") -> dict:
+    candidate: dict[str, Any] = {"content": {"role": "model", "parts": parts}, "finishReason": finish, "index": 0}
+    if grounding:
+        candidate["groundingMetadata"] = grounding
+    return {
+        "candidates": [candidate], "modelVersion": model,
+        "usageMetadata": {"promptTokenCount": prompt, "cachedContentTokenCount": cached, "candidatesTokenCount": output,
+                          "thoughtsTokenCount": thoughts, "totalTokenCount": prompt + output + thoughts},
+    }
+
+
+def gm_answer(text: str, **options) -> tuple[int, dict]:
+    return (200, gm_response([{"text": text}], **options))
+
+
+def gm_call(name: str, args: dict, call_id: str | None = "fc-1", signature: str | None = "SIG-1") -> dict:
+    call: dict[str, Any] = {"name": name, "args": args}
+    if call_id:
+        call["id"] = call_id
+    part: dict[str, Any] = {"functionCall": call}
+    if signature:
+        part["thoughtSignature"] = signature
+    return part
+
+
+def gm_grounding(queries: list[str], links: list[tuple[str, str]]) -> dict:
+    return {"webSearchQueries": queries, "groundingChunks": [{"web": {"uri": url, "title": title}} for url, title in links]}
+
+
+def gm_sse(chunks: list[dict]) -> tuple[int, bytes]:
+    return (200, "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks).encode())
+
+
+def gm_error(status: int, message: str, state: str = "INVALID_ARGUMENT", details: list | None = None) -> tuple:
+    return (status, {"error": {"code": status, "message": message, "status": state, "details": details or []}})

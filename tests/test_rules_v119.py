@@ -123,15 +123,26 @@ def test_rules_reach_every_claude_call(tmp_path):
 
 
 def test_no_claude_call_bypasses_rules():
-    """API'ga faqat ClaudeService'ning 4 metodi boradi va har biri qoidalarni qo'shadi (yangi chaqiruv ham shu yo'ldan)."""
-    calls = {}
+    """API'ga faqat ClaudeService boradi va uning 4 ochiq metodining har biri qoidalarni qo'shadi (yangi chaqiruv ham
+    shu yo'ldan). v1.22: Claude'ga ikki joydan chaqiriladi — oqimli qadam (_claude_step) va oqimsiz so'rov (_ask);
+    zaxira xizmatlar (OpenAI, Gemini) ham faqat shu ikki yo'ldan, ya'ni qoidalar ularga ham yetadi."""
+    calls, backup, inner = {}, {}, {}
     for path in (ROOT / "bot").rglob("*.py"):
-        found = re.findall(r"messages\.(?:create|stream)\(", path.read_text(encoding="utf-8"))
+        name, text = path.relative_to(ROOT).as_posix(), path.read_text(encoding="utf-8")
+        found = re.findall(r"messages\.(?:create|stream)\(", text)
         if found:
-            calls[path.relative_to(ROOT).as_posix()] = len(found)
-    assert calls == {"bot/claude.py": 4}
+            calls[name] = len(found)
+        found = re.findall(r"client\.generate\(", text)  # zaxira xizmat adapteri (bot/llm.py)
+        if found:
+            backup[name] = len(found)
+        if re.search(r"\._(?:claude_step|backup_step|ask|complete)\(", text):
+            inner[name] = True
+    assert calls == {"bot/claude.py": 2}
+    assert backup == {"bot/claude.py": 2}
+    assert inner == {"bot/claude.py": True}  # ichki yo'llarni boshqa modul chetlab chaqirmaydi
     for name in ("run_turn", "classify", "complete_json", "translate_items"):
         assert "await self._system(" in inspect.getsource(getattr(ClaudeService, name)), name
+    assert "await self._system(" in inspect.getsource(ClaudeService.check_key)  # kalit sinovi ham
 
 
 def test_report_ai_gets_rules(tmp_path):

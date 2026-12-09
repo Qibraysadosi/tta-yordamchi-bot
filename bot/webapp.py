@@ -26,7 +26,7 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.types import BufferedInputFile
 from aiohttp import web
 
-from . import scheduler
+from . import aikeys, scheduler
 from .access import MIN_PASSWORD_LENGTH, hash_password
 from .config import EFFORT_LEVELS
 from .github import GitHubError
@@ -37,10 +37,12 @@ from .handlers import (
     _confirm_keyboard,
     billing_cycle_start,
     github_check_text,
+    run_ai_test,
     run_chat_for,
     stage_from_github,
     update_summary,
 )
+from .llm import KIND_TITLES
 from .models import AUTO_MODEL, MODELS, SELECTABLE_MODELS, label
 from .modes import MODES
 from .reports.analysis import USAGE_NAME as REPORT_USAGE_NAME
@@ -212,6 +214,12 @@ class WebApp:
         add("POST", "/api/admin/restore", self.admin_restore)
         add("POST", "/api/admin/github", self.admin_github)
         add("DELETE", "/api/admin/rules/{rule_id}", self.admin_rule_delete)
+        add("GET", "/api/admin/ai", self.admin_ai)  # v1.22: zaxira AI kalitlari
+        add("POST", "/api/admin/ai/keys", self.admin_ai_add)
+        add("DELETE", "/api/admin/ai/keys/{key_id}", self.admin_ai_remove)
+        add("POST", "/api/admin/ai/prefer", self.admin_ai_prefer)
+        add("POST", "/api/admin/ai/recheck", self.admin_ai_recheck)
+        add("POST", "/api/admin/ai/test", self.admin_ai_test)
         if self.reports is not None:
             self.reports.routes(add)
         if self.instagram is not None:
@@ -346,7 +354,7 @@ class WebApp:
         cycle_start = billing_cycle_start(now, ctx.settings.budget_reset_day)
         today, today_n = await ctx.db.spend(uid, day_start)
         cycle, _ = await ctx.db.spend(uid, cycle_start)
-        all_cycle, _ = await ctx.db.spend_all(cycle_start)
+        all_cycle, _ = await ctx.db.spend_all(cycle_start, backup=False)  # oylik kredit — asosiy Claude kaliti
         conversation = await ctx.db.conversation(uid, settings["conv_id"])
         budget = ctx.settings.monthly_budget
         files, files_total = await ctx.db.files(uid, limit=1)
@@ -652,7 +660,8 @@ class WebApp:
         }
         if ctx.is_owner(uid):
             all_today, _ = await ctx.db.spend_all(day_start)
-            all_cycle, _ = await ctx.db.spend_all(cycle_start)
+            all_cycle, _ = await ctx.db.spend_all(cycle_start, backup=False)  # oylik kredit — asosiy Claude kaliti
+            backup_cycle, backup_count = await ctx.db.spend_all(cycle_start, backup=True)
             names = {m.user_id: m.display for m in await ctx.db.members()}
             names[REPORT_USAGE_UID] = REPORT_USAGE_NAME
             if ctx.reports is not None:
@@ -662,7 +671,8 @@ class WebApp:
                  "cost": round(cost, 4), "count": count}
                 for user_id, cost, count in await ctx.db.spend_by_user(cycle_start)
             ]
-            payload["everyone"] = {"today": round(all_today, 4), "cycle": round(all_cycle, 4), "by_user": by_user[:20]}
+            payload["everyone"] = {"today": round(all_today, 4), "cycle": round(all_cycle, 4), "by_user": by_user[:20],
+                                   "backup": round(backup_cycle, 4), "backup_requests": backup_count}
         return _json(payload)
 
     # ------------------------------------------------------------------ shablonlar
@@ -700,8 +710,10 @@ class WebApp:
             for m in await ctx.db.members()
         ]
         versions = await asyncio.to_thread(ctx.updater.backup_versions) if ctx.updater else []
-        all_cycle, _ = await ctx.db.spend_all(cycle_start)
+        all_cycle, _ = await ctx.db.spend_all(cycle_start, backup=False)  # oylik kredit — asosiy Claude kaliti
         budget = ctx.settings.monthly_budget
+        keys = ctx.claude.chain.snapshot()
+        serving = next((row for row in keys if not row["down"]), None)
         active_rules = await ctx.rules.active() if ctx.rules is not None else []
         return _json({
             "rules": {"items": [{"id": r.id, "text": r.text, "created_at": _when(r.created_at, self.tz)} for r in active_rules],
@@ -724,7 +736,68 @@ class WebApp:
             "default_model": label(ctx.settings.default_model),
             "github_repo": ctx.github.repo if ctx.github is not None else None,
             "update_check": bool(ctx.github is not None and ctx.settings.update_check),
+            # v1.22: zaxira AI kalitlari — qisqa holat (to'lig'i /api/admin/ai)
+            "ai": {
+                "backups": [row["title"] for row in keys if not row["main"]],
+                "kinds": list(dict.fromkeys(KIND_TITLES.get(row["kind"], row["kind"]) for row in keys if not row["main"])),
+                "first_down": bool(keys and keys[0]["down"]),
+                "reason": keys[0]["reason"] if keys else "",
+                "serving": serving["title"] if serving is not None else None,
+            },
         })
+
+    # ------------------------------------------------------------------ admin: zaxira AI kalitlari (v1.22)
+    @staticmethod
+    def _plain(text: str) -> str:
+        """Telegram uchun yozilgan (HTML) matn → ilovada ko'rsatiladigan oddiy matn."""
+        return html.unescape(re.sub(r"<[^>]+>", "", text)).strip()
+
+    async def _ai_reply(self, outcome: aikeys.Outcome, status: int = 400, code: str = "rejected") -> web.Response:
+        if not outcome.ok:
+            return _error(self._plain(outcome.text), status, code)
+        return _json({"ok": True, "message": self._plain(outcome.text), **await aikeys.overview(self.ctx)})
+
+    async def admin_ai(self, request: web.Request) -> web.Response:
+        """Kalitlar navbati va holati. Kalitlarning o'zi hech qachon qaytarilmaydi — faqat oxirgi 4 belgisi."""
+        return _json(await aikeys.overview(self.ctx))
+
+    async def admin_ai_add(self, request: web.Request) -> web.Response:
+        body = await self._body(request)
+        key = str(body.get("key") or "").strip()
+        if not key:
+            return _error("Kalitni kiriting")
+        kind = str(body.get("kind") or "").strip().lower() or None
+        return await self._ai_reply(await aikeys.add(self.ctx, key, kind, uid=request[UID]))
+
+    async def admin_ai_remove(self, request: web.Request) -> web.Response:
+        key_id = request.match_info["key_id"]
+        if key_id.isdigit():  # ilova faqat kalit belgisi bilan ishlaydi (tartib raqami — chatdagi /ai_kalit uchun)
+            return _error("Kalit topilmadi", 404, "not_found")
+        return await self._ai_reply(await aikeys.remove(self.ctx, key_id), 404, "not_found")
+
+    async def admin_ai_prefer(self, request: web.Request) -> web.Response:
+        body = await self._body(request)
+        key_id = str(body.get("id") or "").strip()
+        if key_id.isdigit():
+            return _error("Kalit topilmadi", 404, "not_found")
+        return await self._ai_reply(await aikeys.prefer(self.ctx, key_id or None), 404, "not_found")
+
+    async def admin_ai_recheck(self, request: web.Request) -> web.Response:
+        return await self._ai_reply(aikeys.recheck(self.ctx))
+
+    async def admin_ai_test(self, request: web.Request) -> web.Response:
+        """To'liq sinov fon vazifasida ketadi (1–3 daqiqa); natija egasining chatiga yoziladi."""
+        uid: int = request[UID]
+        body = await self._body(request)
+        key_id = str(body.get("id") or "").strip() or None
+        if key_id is not None and (key_id.isdigit() or aikeys.find(self.ctx, key_id) is None):
+            return _error("Kalit topilmadi", 404, "not_found")
+        if self.ctx.ai_testing:
+            return _error("Sinov allaqachon ketmoqda — natijasi chatga yoziladi.", 409, "busy")
+        task = asyncio.create_task(run_ai_test(self.bot, self.ctx, uid, uid, key_id), name=f"ai-test:{uid}")
+        self._tasks.add(task)
+        task.add_done_callback(self._ask_done)
+        return _json({"ok": True, "message": "Sinov boshlandi — natija chatga yoziladi (1–3 daqiqa)."})
 
     async def admin_rule_delete(self, request: web.Request) -> web.Response:
         """v1.19: egasi qoidasini o'chirish (Mini App → Admin panel → Ish qoidalari)."""

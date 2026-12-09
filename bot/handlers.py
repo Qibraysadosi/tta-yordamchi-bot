@@ -10,6 +10,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo
 
@@ -30,13 +31,14 @@ from aiogram.types import (
     WebAppInfo,
 )
 
-from . import branding, export, links, media, rules, scheduler, tools, translit
+from . import aikeys, branding, export, links, media, rules, scheduler, tools, translit
 from .access import MIN_PASSWORD_LENGTH, AttemptLimiter, hash_password, verify_password
 from .claude import ClaudeError, ClaudeService, TurnResult
 from .config import Settings
 from .db import Conversation, Database, UserSettings
 from .filestore import FileStore
 from .live import LiveMessage
+from .llm import KEY_SHAPE, detect_kind
 from .models import AUTO_MODEL, MODELS, SELECTABLE_MODELS, label
 from .modes import DEFAULT_MODE, MODES, load_mode_prompt, mode_label
 from .prompt import MONTHS, PromptLoader
@@ -102,6 +104,7 @@ OWNER_COMMANDS = COMMANDS + [
     BotCommand(command="qayta", description="🔁 Qayta qo'ng'iroq navbati"),
     BotCommand(command="solishtir", description="🔎 sertifikat.mehnat.uz ro'yxati bilan solishtirish"),
     BotCommand(command="qoidalar", description="📌 Ish qoidalari — hamma AI amal qiladi"),
+    BotCommand(command="ai_kalit", description="🔑 AI kalitlari: zaxira OpenAI, Gemini, Claude"),
 ]
 UPDATE_WAIT_SECONDS = 15 * 60
 # Bot yuborgan, lekin suhbat tarixida yo'q xabarlar: ularga javob (reply) yozilsa, matni iqtibos qilinadi
@@ -201,6 +204,10 @@ ADMIN_HELP = (
     "(vaucher guruhi va lidlar, JSHSHIR / F.I.Sh. bo'yicha), kim yubordi, tizimdagi holati; holatlar bazada yangilanadi\n"
     "📌 /qoidalar — ish qoidalari: botga «eslab qol: …» yoki «yodda tut: …» deb yozsangiz, qoida botdagi hamma AI'ga "
     "(suhbat, vaucher o'qish, kunlik tavsiya, izohlar tahlili) qo'shiladi; ro'yxat va o'chirish shu yerda\n"
+    "🔑 /ai_kalit — zaxira AI: Claude kreditida pul tugasa (yoki kalit ishlamasa) bot o'zi zaxira Claude kaliti, OpenAI "
+    "yoki Gemini bilan ishlab ketadi — internet qidiruvi, PDF, rasm va fayl yaratish bilan; tuzalgach o'zi qaytadi. "
+    "Kalitni shu chatga yuborasiz (xabar darhol o'chiriladi) yoki Mini App → Admin → AI kalitlari; "
+    "«/ai_kalit sinov» — to'liq tekshiruv\n"
     "💬 Hisobot savollari — chatda oddiy yozing: «bugun nechta qo'ng'iroq bo'ldi?», «5-noyabrda nechta lid "
     "tushdi?», «kechagi hisobotni yubor», «o'tgan hafta Excel'ini tashla», «qaysi kursdan lid ko'p?», «Malika "
     "vazifani bajardimi?» — AI hisobot ma'lumotidan javob beradi, hisobot va Excel'ni shu chatga yuboradi. Rahbarlar "
@@ -310,6 +317,9 @@ class AppContext:
     dispatcher: Dispatcher | None = None
     reports: Any = None  # bot/reports/service.py: ReportService (call center hisobotlari)
     rules: Any = None  # v1.19: bot/rules.py RuleBook — egasi qoidalari (build_dispatcher ulaydi)
+    env_file: Path | None = None  # v1.22: .env joyi (zaxira AI kalitlari shu yerga yoziladi); None — standart joy
+    ai_testing: bool = False  # AI kalitlari sinovi ketmoqda (bir vaqtda bitta)
+    ai_lock: asyncio.Lock = field(default_factory=asyncio.Lock)  # kalit qo'shish / olib tashlash navbat bilan
 
     def is_owner(self, user_id: int) -> bool:
         return user_id in self.settings.owner_ids
@@ -760,11 +770,15 @@ async def cost_report(ctx: AppContext, user_id: int) -> tuple[str, InlineKeyboar
     if ctx.is_owner(user_id):
         # Kredit hammaga umumiy — egasi barcha foydalanuvchilar sarfini ko'radi
         all_today, _ = await ctx.db.spend_all(day_start)
-        all_cycle, _ = await ctx.db.spend_all(cycle_start)
+        # Oylik kredit asosiy Claude kalitiniki: zaxira AI (v1.22) sarfi unga kirmaydi — alohida qatorda
+        all_cycle, _ = await ctx.db.spend_all(cycle_start, backup=False)
+        backup_cycle, backup_count = await ctx.db.spend_all(cycle_start, backup=True)
         cycle_line = f"👥 Barcha foydalanuvchilar, joriy davr: <b>${all_cycle:.2f}</b>"
         if budget > 0:
             cycle_line += f" / ${budget:g} ({all_cycle / budget:.0%})"
         lines += ["", cycle_line, f"👥 Barcha foydalanuvchilar, bugun: ${all_today:.2f}"]
+        if backup_count:
+            lines.append(f"🔁 Zaxira AI (kreditga kirmaydi), joriy davr: ${backup_cycle:.2f} ({backup_count} ta) — /ai_kalit")
         by_user = await ctx.db.spend_by_user(cycle_start)
         if any(uid != user_id for uid, _, _ in by_user):
             names = {m.user_id: m.display for m in await ctx.db.members()}
@@ -899,6 +913,142 @@ async def cmd_members(message: Message, ctx: AppContext) -> None:
         return
     text, keyboard = await members_view(ctx)
     await message.answer(text, parse_mode=ParseMode.HTML, reply_markup=keyboard)
+
+
+# ------------------------------------------------------------------ zaxira AI kalitlari (v1.22)
+
+AI_TEST_WORDS = ("sinov", "sina", "test", "tekshir")
+AI_REMOVE_WORDS = ("ochir", "o'chir", "olib", "del", "delete", "remove")
+AI_PREFER_WORDS = ("asosiy", "birinchi", "prefer", "main")
+AI_RECHECK_WORDS = ("qayta", "recheck", "yangila")
+
+
+def looks_like_key(text: str | None) -> bool:
+    """Xabar — bitta AI kalitining o'zi (sk-…, sk-ant-…, AIza…): egasi yuborsa suhbatga emas, kalitlarga ketadi."""
+    token = (text or "").strip()
+    return len(token) >= 30 and bool(KEY_SHAPE.match(token)) and bool(detect_kind(token))
+
+
+def ai_keys_keyboard(data: dict, confirm: str | None = None) -> InlineKeyboardMarkup:
+    if confirm is not None:
+        return InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="🗑 Ha, olib tashlash", callback_data=f"ak:yes:{confirm}"),
+            InlineKeyboardButton(text="↩️ Bekor", callback_data="ak:show"),
+        ]])
+    rows = [[
+        InlineKeyboardButton(text="🧪 To'liq sinov", callback_data="ak:test"),
+        InlineKeyboardButton(text="🔄 Qayta tekshirish", callback_data="ak:re"),
+    ]]
+    rows += [
+        [InlineKeyboardButton(text=f"🗑 {row['title']}", callback_data=f"ak:del:{row['id']}")]
+        for row in data["providers"] if not row["main"]
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def ai_keys_view(ctx: AppContext) -> tuple[str, InlineKeyboardMarkup]:
+    data = await aikeys.overview(ctx)
+    return aikeys.status_text(data), ai_keys_keyboard(data)
+
+
+async def ai_key_received(message: Message, ctx: AppContext, key: str, kind: str | None = None) -> None:
+    """Egasi kalit yubordi: xabar darhol o'chiriladi (kalit chatda qolmasin), kalit sinaladi va .env ga yoziladi."""
+    with contextlib.suppress(AiogramError):
+        await message.delete()
+    note = await message.answer("🔑 Kalit qabul qilindi, xabaringizni o'chirdim. Tekshirilmoqda…")
+    try:
+        outcome = await aikeys.add(ctx, key, kind, uid=message.from_user.id)
+        text = outcome.text
+    except Exception:  # noqa: BLE001 — xato matnlarida kalit yo'q (bot/llm.py: scrub), izda faqat kod qatorlari
+        log.exception("AI kalitini qo'shishda xato")
+        text = "⚠️ Kalitni qo'shib bo'lmadi — birozdan keyin qayta urinib ko'ring."
+    try:
+        await note.edit_text(text, parse_mode=ParseMode.HTML)
+    except AiogramError:
+        with contextlib.suppress(AiogramError):
+            await message.answer(text, parse_mode=ParseMode.HTML)
+
+
+async def run_ai_test(bot: Bot, ctx: AppContext, chat_id: int, uid: int, ref: str | None = None) -> None:
+    """To'liq sinov natijasini shu chatga yuboradi (Mini App ham shuni chaqiradi)."""
+    with contextlib.suppress(AiogramError):
+        await bot.send_message(chat_id, "🧪 Sinov boshlandi: har kalit matn, internet qidiruvi, vosita va PDF bilan "
+                                        "tekshiriladi (1–3 daqiqa). Natijani shu yerga yozaman.")
+    try:
+        outcome = await aikeys.selftest(ctx, uid, ref)
+        text = outcome.text
+    except Exception:  # noqa: BLE001
+        log.exception("AI kalitlari sinovida xato")
+        text = "⚠️ Sinovni o'tkazib bo'lmadi — serverdagi loglarni tekshiring."
+    for part in split_message(text):
+        with contextlib.suppress(AiogramError):
+            await bot.send_message(chat_id, part, parse_mode=ParseMode.HTML)
+
+
+async def cmd_ai_keys(message: Message, command: CommandObject, bot: Bot, ctx: AppContext) -> None:
+    """/ai_kalit — zaxira AI kalitlari: holat; KALIT yoki «openai KALIT» — qo'shish; ochir N; asosiy N; sinov [N]."""
+    if not await _owner_only(message, ctx):
+        return
+    args = (command.args or "").split()
+    word = _keyword(args[0]) if args else ""
+    ref = args[-1] if len(args) > 1 else None  # «ochir 2», «olib tashla 2» — oxirgi so'z: ro'yxatdagi raqam
+    if not args:
+        text, keyboard = await ai_keys_view(ctx)
+        await message.answer(text, parse_mode=ParseMode.HTML, reply_markup=keyboard)
+        return
+    if word in AI_TEST_WORDS:
+        await run_ai_test(bot, ctx, message.chat.id, message.from_user.id, ref)
+        return
+    if word in AI_REMOVE_WORDS:
+        outcome = await aikeys.remove(ctx, ref or "")
+    elif word in AI_PREFER_WORDS:
+        outcome = await aikeys.prefer(ctx, ref)
+    elif word in AI_RECHECK_WORDS:
+        outcome = aikeys.recheck(ctx)
+    else:  # «/ai_kalit KALIT» yoki «/ai_kalit openai KALIT»
+        kind, key = (word, args[1]) if len(args) > 1 else (None, args[0])
+        await ai_key_received(message, ctx, key, kind)
+        return
+    await message.answer(outcome.text, parse_mode=ParseMode.HTML)
+
+
+async def cb_ai_keys(callback: CallbackQuery, bot: Bot, ctx: AppContext) -> None:
+    """ak:show — ro'yxat; ak:re — hammasini qayta tekshirish; ak:test — sinov; ak:del:<id> → ak:yes:<id> — olib tashlash."""
+    if not ctx.is_owner(callback.from_user.id):
+        await callback.answer("⛔ Ruxsat yo'q")
+        return
+    _, action, ref = ((callback.data or "") + "::").split(":", 2)
+    ref = ref.strip(":")
+    message = callback.message if isinstance(callback.message, Message) else None
+    if action == "test":
+        await callback.answer("🧪 Sinov boshlandi")
+        if message is not None:
+            await run_ai_test(bot, ctx, message.chat.id, callback.from_user.id)
+        return
+    if action == "del":
+        provider = aikeys.find(ctx, ref)
+        if provider is None or provider.main:
+            await callback.answer("Bu kalit allaqachon olib tashlangan")
+        else:
+            await callback.answer()
+            if message is not None:
+                with contextlib.suppress(TelegramBadRequest):
+                    await message.edit_text(
+                        f"🗑 <b>{html.escape(provider.title)}</b> kalitini olib tashlaymi? U .env dan ham o'chiriladi.",
+                        parse_mode=ParseMode.HTML, reply_markup=ai_keys_keyboard({}, confirm=provider.id))
+            return
+    elif action == "yes":
+        outcome = await aikeys.remove(ctx, ref)
+        await callback.answer("🗑 Olib tashlandi" if outcome.ok else "Bu kalit allaqachon olib tashlangan")
+    elif action == "re":
+        aikeys.recheck(ctx)
+        await callback.answer("🔄 Hammasi keyingi so'rovda qayta sinaladi")
+    else:
+        await callback.answer()
+    if message is not None:
+        text, keyboard = await ai_keys_view(ctx)
+        with contextlib.suppress(TelegramBadRequest):
+            await message.edit_text(text, parse_mode=ParseMode.HTML, reply_markup=keyboard)
 
 
 async def cmd_rules(message: Message, ctx: AppContext) -> None:
@@ -1788,6 +1938,10 @@ def _quoted(message: Message, bot_id: int) -> str | None:
 
 async def on_text(message: Message, bot: Bot, ctx: AppContext) -> None:
     uid = message.from_user.id
+    if ctx.is_owner(uid) and looks_like_key(message.text):
+        # v1.22: egasi AI kalitining o'zini yubordi — suhbatga (Claude'ga, tarixga) ketmaydi, zaxira kalit bo'ladi
+        await ai_key_received(message, ctx, message.text.strip())
+        return
     # Telegram uzun matnni bir nechta xabarga bo'lib yuboradi — ularni birlashtiramiz
     collected = await ctx.texts.collect(uid, message)
     if collected is None:
@@ -1821,7 +1975,7 @@ async def on_text(message: Message, bot: Bot, ctx: AppContext) -> None:
 
 def refusal_message(result: TurnResult) -> str:
     category = REFUSAL_CATEGORIES.get(result.refusal_category or "", "")
-    text = f"🚫 {label(result.model)} bu so'rovga javob bermadi{category}."
+    text = f"🚫 {label(result.served or result.model)} bu so'rovga javob bermadi{category}."
     if result.refusal_explanation:
         text += f"\n\nIzoh: {result.refusal_explanation}"
     return text + "\n\nSavolni boshqacha ifodalab ko'ring. Keyingi savollar ham rad etilsa, /new bilan yangi suhbat boshlang."
@@ -1853,11 +2007,23 @@ def _stop_notes(result: TurnResult, long_context: int) -> list[str]:
     return notes
 
 
+def backup_notes(result: TurnResult) -> list[str]:
+    """Zaxira AI (v1.22) javobida ishlamagan imkoniyatlar — foydalanuvchi bilishi kerak."""
+    notes = []
+    if "search" in result.degraded:
+        notes.append(f"🔎 Zaxira AI ({label(result.served)}) internet qidiruvini ishlata olmadi — javob qidiruvsiz berildi.")
+    if "pdf" in result.degraded:
+        notes.append("📄 Zaxira AI PDF faylni to'g'ridan-to'g'ri qabul qilmadi — faqat matni o'qildi "
+                     "(rasm va skaner sahifalar ko'rinmagan bo'lishi mumkin).")
+    return notes
+
+
 async def _footer(
     ctx: AppContext, uid: int, s: UserSettings, model: str, effort: str | None, result: TurnResult,
     shown_model: str | None = None, tool_ctx: ToolContext | None = None,
 ) -> str:
-    parts = [shown_model or label(model)]
+    # Zaxira AI javob bergan bo'lsa (v1.22) — haqiqatda javob bergan model ko'rinadi
+    parts = [f"🔁 {label(result.served)}" if result.backup else shown_model or label(model)]
     if effort:
         parts.append(f"effort {effort}")
     if result.searches:
@@ -1872,7 +2038,8 @@ async def _footer(
         budget = ctx.settings.monthly_budget
         if budget > 0:
             # Kredit hammaga umumiy, shuning uchun ogohlantirish barcha foydalanuvchilar sarfiga qaraydi
-            cycle, _ = await ctx.db.spend_all(billing_cycle_start(now, ctx.settings.budget_reset_day))
+            # (faqat asosiy Claude kaliti: zaxira AI sarfi oylik kreditga kirmaydi)
+            cycle, _ = await ctx.db.spend_all(billing_cycle_start(now, ctx.settings.budget_reset_day), backup=False)
             if cycle >= 0.8 * budget:
                 parts.append(f"⚠️ kredit {cycle / budget:.0%}")
     return " · ".join(parts)
@@ -2002,7 +2169,7 @@ async def economy_mode(ctx: AppContext) -> float | None:
     budget, percent = ctx.settings.monthly_budget, ctx.settings.budget_economy_percent
     if budget <= 0 or percent <= 0:
         return None
-    cycle, _ = await ctx.db.spend_all(billing_cycle_start(ctx.now(), ctx.settings.budget_reset_day))
+    cycle, _ = await ctx.db.spend_all(billing_cycle_start(ctx.now(), ctx.settings.budget_reset_day), backup=False)
     share = cycle / budget
     return share if share * 100 >= percent else None
 
@@ -2014,7 +2181,7 @@ async def check_budget(ctx: AppContext, bot: Bot) -> None:
         return
     now = ctx.now()
     start = billing_cycle_start(now, ctx.settings.budget_reset_day)
-    cycle, _ = await ctx.db.spend_all(start)
+    cycle, _ = await ctx.db.spend_all(start, backup=False)  # zaxira AI sarfi oylik kreditga kirmaydi
     share = cycle / budget * 100
     key = start.strftime("%Y-%m-%d")
     for level in BUDGET_LEVELS:
@@ -2248,7 +2415,8 @@ async def _chat(
             effort=effort, web_search=s.web_search, notes=notes, tool_ctx=tool_ctx,
         )
         fallback = ctx.settings.fallback_model
-        if result.refused and fallback and fallback != model:
+        # Zaxira AI (v1.22) rad etgan bo'lsa, boshqa Claude modelini so'rash foydasiz — o'sha kalit javob beradi
+        if result.refused and fallback and fallback != model and not result.backup:
             refused_model, model, effort = model, fallback, None
             category = REFUSAL_CATEGORIES.get(result.refusal_category or "", "")
             live.reset(
@@ -2298,6 +2466,7 @@ async def _chat(
             log.exception("Javob tarixga saqlanmadi")
             notes.append("⚠️ Javob suhbat tarixiga saqlanmadi — keyingi savolda bu javob hisobga olinmaydi.")
         notes.extend(_stop_notes(result, ctx.settings.long_context_tokens))
+        notes.extend(backup_notes(result))
         try:
             footer = await _footer(ctx, uid, s, model, effort, result, shown_model, tool_ctx)
         except Exception:  # noqa: BLE001
@@ -2369,6 +2538,7 @@ def build_router() -> Router:
     router.message.register(cmd_password, Command("parol", "password"))
     router.message.register(cmd_members, Command("foydalanuvchilar", "users"))
     router.message.register(cmd_rules, Command("qoidalar", "rules"))
+    router.message.register(cmd_ai_keys, Command("ai_kalit", "aikalit", "ai_key", "aikey"))
     router.message.register(cmd_source, Command("kod", "source"))
     router.message.register(on_unknown_command, F.text.regexp(COMMAND_LIKE))
     router.message.register(on_attachment, F.photo | F.document)
@@ -2386,6 +2556,7 @@ def build_router() -> Router:
     router.callback_query.register(cb_answer, F.data.startswith("ans:"))
     router.callback_query.register(cb_member, F.data.startswith("rm:") | F.data.startswith("rs:"))
     router.callback_query.register(cb_rule, F.data.startswith("rule:"))
+    router.callback_query.register(cb_ai_keys, F.data.startswith("ak:"))
     router.callback_query.register(cb_update, F.data.startswith("up:"))
     router.callback_query.register(cb_github, F.data.in_({CALLBACK_GITHUB_INSTALL, CALLBACK_GITHUB_CHECK}))
     return router

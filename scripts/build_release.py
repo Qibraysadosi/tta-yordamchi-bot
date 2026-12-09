@@ -39,6 +39,8 @@ SECRET_PATTERNS = [
     re.compile(rb"sk-ant-[A-Za-z0-9_-]{30,}"),  # Anthropic kaliti
     re.compile(rb"\b\d{8,11}:[A-Za-z0-9_-]{30,}\b"),  # Telegram bot tokeni
     re.compile(rb"sk-[A-Za-z0-9]{40,}"),  # OpenAI va o'xshash kalitlar
+    re.compile(rb"sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{40,}"),  # OpenAI loyiha / xizmat kalitlari
+    re.compile(rb"\bAIza[0-9A-Za-z_-]{35}\b"),  # Google (Gemini) API kaliti
     re.compile(rb"gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}"),  # GitHub tokenlari (PAT, OAuth, App)
     re.compile(rb"\bEAA[A-Za-z0-9]{60,}"),  # Meta (Facebook) access token
     re.compile(rb"-----BEGIN (RSA |EC )?PRIVATE KEY-----"),
@@ -69,7 +71,7 @@ def scan_secrets(path: Path, data: bytes) -> str | None:
     if path.name == ".env.example":
         # namunada haqiqiy qiymat bo'lmasligi kerak — kalit nomidan keyin bo'sh yoki izoh
         for line in data.splitlines():
-            if re.match(rb"\s*(ANTHROPIC_API_KEY|TELEGRAM_BOT_TOKEN|[A-Z_]*TOKEN|[A-Z_]*API_KEY)\s*=\s*\S", line):
+            if re.match(rb"\s*(ANTHROPIC_API_KEY|TELEGRAM_BOT_TOKEN|[A-Z_]*TOKEN|[A-Z_]*API_KEY|[A-Z_]*_KEYS?)\s*=\s*\S", line):
                 return line.decode(errors="replace").strip()
     for pattern in SECRET_PATTERNS:
         if pattern.search(data):

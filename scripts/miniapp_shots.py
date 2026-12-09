@@ -133,6 +133,16 @@ async def seed(env: Env, store: FileStore) -> None:
     shutil.copy2(env.app_dir / "requirements.txt", target / "requirements.txt")
     (target / "VERSION").write_text("1.4.0\n")
     (env.app_dir / "VERSION").write_text("1.5.0\n")
+    # v1.22: zaxira AI kalitlari (soxta — hech qayerga so'rov ketmaydi) va ularning sarfi
+    from bot.models import Usage
+    import fakes
+    for kind, key in (("openai", "sk-proj-" + "x" * 36 + "7Q2k"), ("gemini", "AIzaSy" + "y" * 29 + "Mx4d")):
+        env.claude.transports[kind] = fakes.FakeHTTP([]).transport
+        env.claude.add_backup(kind, key)
+    openai = env.claude.chain.backups[0]
+    openai.ok, openai.last_ok_at = 12, time.time() - 3600
+    for cost in (0.21, 0.08, 0.34):
+        await db.log_usage(OWNER, "x", Usage({"input": 9000, "output": 1200}, model="gpt-6.2-sol", provider=openai.tag), cost)
 
 
 async def seed_reports(env: Env) -> None:
@@ -252,9 +262,14 @@ async def main() -> None:
     base = f"http://127.0.0.1:{port}/"
     OUT.mkdir(parents=True, exist_ok=True)
 
-    screens = [("home", "#home"), ("history", "#history"), ("conversation", "#history/1"), ("files", "#files"), ("stats", "#stats"), ("admin", "#admin")]
+    screens = [("home", "#home"), ("history", "#history"), ("conversation", "#history/1"), ("files", "#files"), ("stats", "#stats"),
+               ("admin", "#admin"), ("admin-ai", "#admin/ai")]
     async with async_playwright() as pw:
-        browser = await pw.chromium.launch()
+        try:
+            browser = await pw.chromium.launch()
+        except Exception:  # noqa: BLE001 — Playwright brauzeri o'rnatilmagan: tizimdagi Chrome (CHROME_PATH)
+            import os
+            browser = await pw.chromium.launch(executable_path=os.environ.get("CHROME_PATH", "/usr/bin/google-chrome"))
         for scheme in ("light", "dark"):
             context = await browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, bypass_csp=True)
             await context.route("**/telegram.org/**", lambda route: asyncio.ensure_future(route.abort()))
@@ -276,6 +291,24 @@ async def main() -> None:
             await page.click("[data-action='pick-model']")
             await page.wait_for_timeout(350)
             await page.screenshot(path=str(OUT / f"{scheme}-sheet-model.png"))
+            # AI kalitlari (v1.22): asosiy kalit ishlamayotgan holat, kalit paneli va kalit qo'shish
+            main = env.claude.chain.main
+            main.down_until, main.down_kind = env.claude.chain.clock() + 1500, "credits"
+            main.down_short = "kredit tugagan"
+            await page.goto(base + "#admin/ai")
+            await page.wait_for_function("!document.querySelector('.skeleton')", timeout=5000)
+            await page.wait_for_timeout(250)
+            await page.screenshot(path=str(OUT / f"{scheme}-admin-ai-down.png"))
+            await page.click("[data-action='ai-open'] >> nth=1")
+            await page.wait_for_timeout(350)
+            await page.screenshot(path=str(OUT / f"{scheme}-sheet-ai-key.png"))
+            await page.goto(base + "#admin")
+            await page.goto(base + "#admin/ai")
+            await page.wait_for_function("!document.querySelector('.skeleton')", timeout=5000)
+            await page.click("[data-action='ai-add']")
+            await page.wait_for_timeout(350)
+            await page.screenshot(path=str(OUT / f"{scheme}-sheet-ai-add.png"))
+            main.down_until, main.down_kind, main.down_short = 0.0, "", ""
             # Hisobotlar bo'limi: tanlov ekrani hash'siz ochilishda chiqadi
             await page.goto(base, timeout=15000)
             for name, route_hash in REPORT_SCREENS:
@@ -313,7 +346,8 @@ async def main() -> None:
 REPORT_SCREENS = [("choose", None), ("r-today", "#r-today"), ("r-tasks", "#r-tasks"), ("r-ops", "#r-ops"), ("r-arch", "#r-arch"),
                   ("r-set", "#r-set")]
 AI_NAMES = [("home", "Bosh sahifa"), ("sheet-model", "Model tanlash"), ("history", "Tarix"), ("conversation", "Suhbat"),
-            ("files", "Fayllar"), ("stats", "Xarajat"), ("admin", "Admin panel")]
+            ("files", "Fayllar"), ("stats", "Xarajat"), ("admin", "Admin panel"), ("admin-ai", "AI kalitlari"),
+            ("admin-ai-down", "AI · zaxirada"), ("sheet-ai-key", "AI · kalit"), ("sheet-ai-add", "AI · qo'shish")]
 REPORT_NAMES = [("choose", "Bo'lim tanlovi"), ("r-today", "Hisobot · Bugun"), ("r-tasks", "Vazifalar"), ("r-ops", "Operatorlar"),
                 ("sheet-operator", "Operator · admin"), ("r-arch", "Arxiv"), ("sheet-period", "Arxiv · hafta"),
                 ("r-set", "Sozlamalar")]

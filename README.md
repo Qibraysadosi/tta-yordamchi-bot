@@ -4,6 +4,7 @@ Claude API asosida ishlaydigan shaxsiy Telegram bot. Max tarifidagi oylik $100 A
 
 ## Imkoniyatlar
 
+- **Zaxira AI (🔑 /ai_kalit, v1.22):** Claude kreditida pul tugasa, kalit bekor qilinsa yoki Anthropic serverlari band bo'lsa — bot o'zi zaxira kalitga o'tadi (boshqa akkauntdagi Claude kaliti, OpenAI yoki Google Gemini) va ishlayveradi: internet qidiruvi, PDF va rasm o'qish, fayl yaratish, hisobot vositalari bilan. Asosiy kalit tuzalgach o'zi qaytadi va sizga xabar beradi. Kalitni chatga yuborasiz (xabar darhol o'chiriladi) yoki Mini App → Admin → AI kalitlari. Batafsil — pastda «Zaxira AI»
 - **Mini App (📱 /ilova):** Telegram ichidagi ilova — sozlamalar (model, fikrlash, qidiruv, rejim), suhbatlar tarixi va qidiruv, yaratilgan fayllar galereyasi, xarajat grafiklari, egasi uchun admin panel; Telegram mavzusiga mos yorug'/qorong'i ko'rinish. Chatning menyu tugmasidan yoki /ilova bilan ochiladi (sozlash: pastda «Mini App»)
 - **Call center hisobotlari (📊 /hisobot):** bot lidlar guruhida operatorlarning reaksiya va izohlarini o'qiydi (izohni AI tahlil qiladi) va har kuni 19:00 da rahbarlar guruhiga jadval yuboradi: kim nechta lidga qo'ng'iroq qildi, nechtasi keladi / ko'tarmadi / kelmaydi, kurslar va rad sabablari. Hech kim belgilamagan lid haqida operatorlarga eslatadi. Sozlash — Mini App → Hisobotlar (pastda «Call center hisobotlari»)
 - **Vazifalar (📋 /vazifa):** «#vazifa @username nima qilish kerak, qachongacha» — guruhda yoki botga lichkada. Bot ✍️ qo'yadi, muddatida «📋 Vazifalar» guruhida ijrochini belgilab «Bajardingizmi?» deb so'raydi (Ha / Yo'q), javob bo'lmasa qayta so'raydi va sizga xabar beradi. Takroriy vazifalar («har dushanba») ham bor; ro'yxat — /vazifalar va Mini App
@@ -329,6 +330,19 @@ Bot qanday ishlashini chatda o'zingiz tushuntirasiz — kod o'zgartirish shart e
 4. Ro'yxat va o'chirish: **/qoidalar** yoki Mini App → Admin panel → «Ish qoidalari». O'chirilgan qoida bazada qoladi, lekin AI'ga bormaydi.
 5. Xarajat oshmasligi uchun qoidalar jami **3000 belgigacha** (bitta qoida — 500 belgigacha): oshsa, bot saqlamaydi va sizga aytadi.
 
+## Zaxira AI
+
+Asosiy Claude kaliti (`ANTHROPIC_API_KEY`) javob bermay qolsa ham bot to'xtamaydi (v1.22, sozlash faqat sizga):
+
+1. **Kalit qo'shish.** Kalitni botga shaxsiy chatda yuboring — OpenAI (`sk-…`), Gemini (`AIza…`) yoki boshqa akkauntdagi Claude kaliti (`sk-ant-…`): turi o'zi aniqlanadi, xabaringiz darhol o'chiriladi, kalit bitta qisqa so'rov bilan tekshiriladi va serverdagi `.env` ga yoziladi. Yoki Mini App → Admin → **AI kalitlari** → «Zaxira kalit qo'shish» (kalit maydoni yashirin). Turi aniqlanmasa: `/ai_kalit gemini KALIT`. Kalit olish: platform.openai.com → API keys, aistudio.google.com → Get API key; hisobda mablag' bo'lishi kerak.
+2. **Navbat.** Asosiy Claude → zaxira Claude kalitlari (o'sha modellar) → OpenAI → Gemini. Kalit xato bersa (pul tugadi, kalit noto'g'ri, limit, server band, aloqa yo'q), shu savol darhol keyingisiga o'tadi. Egasi aralashmaguncha tuzalmaydigan sabablarda (kredit, kalit, xarajat limiti) kalit `AI_FAILOVER_RETRY_MIN` daqiqa (standart 30) «dam oladi», keyin qayta sinaladi; vaqtinchalik sabablarda — bir daqiqacha. Asosiy kalit tuzalgach bot o'zi unga qaytadi. Zaxiraga o'tilgani va qaytilgani haqida sizga bir martadan xabar keladi. So'rovning o'zi yaroqsiz bo'lsa (juda uzun suhbat) — zaxiraga o'tilmaydi, xato ko'rsatiladi.
+3. **Modellar.** So'ralgan Claude modeli darajasiga mos model olinadi: Haiku → GPT-5.6 Luna / Gemini 3.5 Flash-Lite, Sonnet → GPT-6.2 Sol / Gemini 4 Hydrogen, Opus va Fable → GPT-6.2 Astra / Gemini 4 Carbon. Model kalitga yopiq bo'lsa (masalan, bepul tarif), bot qo'shni darajadagisini oladi. O'zgartirish: `.env` da `OPENAI_MODELS` / `GEMINI_MODELS` (arzon,o'rta,kuchli).
+4. **Imkoniyatlar bir xil.** Zaxira AI ham internetdan qidiradi (manbalari bilan), PDF va rasmlarni o'qiydi, fayl yaratadi, hisobot vositalarini ishlatadi; vaucher o'qish, izohlar tahlili, kunlik tavsiya, tarjima ham zaxirada ishlaydi; «eslab qol» qoidalari unga ham boradi. Xizmat biror imkoniyatni qabul qilmasa, bot usiz davom etadi va javob ostida aytadi (masalan, «qidiruvsiz berildi»).
+5. **Ko'rinish va hisob.** Javob ostida haqiqatda javob bergan model turadi (`🔁 GPT-6.2 Sol`). Zaxira AI sarfi oylik Claude kreditiga (byudjet ogohlantirishi, tejamkor rejim) kirmaydi — `/xarajat` va Mini App'da alohida qatorda.
+6. **Boshqarish:** `/ai_kalit` — navbat va holat; `/ai_kalit sinov` — har kalitni haqiqiy so'rovlar bilan tekshirish (matn — har darajadagi model, internet qidiruvi, vositalar, PDF; bir necha sent); `/ai_kalit ochir 2` — olib tashlash; `/ai_kalit asosiy 2` — shu kalitni birinchi qilish (masalan, Claude kreditini tejash uchun), `/ai_kalit asosiy 1` — qaytarish. Hammasi Mini App → Admin → AI kalitlari'da ham bor.
+
+Diqqat: zaxira AI javob berganda savol, suhbat tarixi va fayllar o'sha xizmatga (OpenAI yoki Google) yuboriladi. Gemini'ning bepul tarifida Google ma'lumotdan o'z mahsulotlarini yaxshilash uchun foydalanishi mumkin — maxfiy hujjatlar uchun pullik tarifdagi kalit qo'ying. Kalitlar faqat serverdagi `.env` da turadi; chatda, ilovada va logda faqat oxirgi 4 belgisi ko'rinadi. Jonli yozilishda muammo bo'lsa: `AI_BACKUP_STREAM=off`.
+
 ## Ishlab chiquvchilar uchun
 
 - `CLAUDE.md` — loyiha qoidalari va kod xaritasi (Claude Code avtomatik o'qiydi); `docs/TZ.md` — keyingi funksiyalarning texnik topshirig'i (32 ta paket).
@@ -463,7 +477,9 @@ Botning xulq-atvori `prompts/system.md` faylida. Uni tahrirlasangiz, keyingi xab
 | «⛔ Bu shaxsiy bot» | Parol o'rnatilmagan. Egasi `/parol ...` bilan o'rnatsin. Yangi egani qo'shish: ID'ni `.env` dagi `OWNER_IDS` ga yozing → `docker compose up -d --force-recreate` |
 | Parol esdan chiqdi | Egasi parolsiz kiradi: `/parol YANGI_PAROL` bilan yangisini o'rnating |
 | «❌ vX ishga tushmadi — … tiklandi» | Bot eski versiyada ishlayapti. Xabardagi xato matnini Claude'ga yuboring |
-| «💳 API kredit tugadi» | Yangi oylik kreditni kuting yoki Console'da to'ldiring |
+| «💳 API kredit tugadi» | Yangi oylik kreditni kuting yoki Console'da to'ldiring. Bunday paytda bot to'xtab qolmasligi uchun zaxira kalit qo'shing: `/ai_kalit` (yuqorida «Zaxira AI») |
+| Javob ostida «🔁 GPT-…» yoki «🔁 Gemini …» | Asosiy Claude kaliti javob bermayapti — bot zaxira AI bilan ishlamoqda. Sababi: `/ai_kalit`. Kredit to'ldirilgach bot 30 daqiqa ichida o'zi qaytadi (darhol: `/ai_kalit qayta`) |
+| «🔁 Zaxira AI ham javob bermadi» | Xabarda har kalitning sababi yozilgan. `/ai_kalit sinov` — qaysi kalit nimani qila olishini tekshiradi |
 | «🔑 ANTHROPIC_API_KEY noto'g'ri» | `.env` dagi kalitni tekshiring |
 | «💸 xarajat limitiga yetildi» | Console → workspace limitini oshiring |
 | Bot umuman javob bermaydi | `docker compose logs`: token xato bo'lsa log aytadi; shu token bilan boshqa joyda bot ishlamayotganini tekshiring |

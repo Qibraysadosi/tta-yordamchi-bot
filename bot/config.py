@@ -9,7 +9,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from aiogram.utils.token import TokenValidationError, validate_token
 
-from .models import AUTO_MODEL, MODELS, SELECTABLE_MODELS
+from .llm import KEY_SHAPE, KINDS, detect_kind
+from .models import AUTO_MODEL, GEMINI_TIERS, MODELS, OPENAI_TIERS, SELECTABLE_MODELS
 
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 WEB_SEARCH_TOOLS = ("web_search_20250305", "web_search_20260209", "web_search_20260318")
@@ -125,6 +126,15 @@ class Settings:
     instabot_url: str | None = None  # v1.21: TTA Instagram boti manzili (https://…/instabot); None — ulanmagan
     instabot_key: str | None = None  # uning TRAINER_WEB_KEY qiymati (X-Trainer-Key sarlavhasida ketadi)
     instabot_problem: str | None = None  # .env dagi Instagram sozlamasidagi xato: bot ishlayveradi, /instagram aytadi
+    # v1.22 — zaxira AI: asosiy Claude kaliti ishlamasa navbat bilan zaxira Claude → OpenAI → Gemini
+    ai_backups: tuple[tuple[str, str], ...] = ()  # (tur, kalit): claude | openai | gemini
+    openai_models: tuple[str, ...] = OPENAI_TIERS  # (arzon, o'rta, kuchli) — Haiku / Sonnet / Opus va Fable o'rniga
+    gemini_models: tuple[str, ...] = GEMINI_TIERS
+    ai_retry_minutes: int = 30  # ishlamay qolgan kalit shuncha daqiqadan keyin qayta sinaladi
+    ai_backup_stream: bool = True  # zaxira AI javobi jonli (oqimli) ko'rsatiladi
+    openai_base_url: str | None = None  # OpenAI-mos boshqa manzil (ixtiyoriy)
+    gemini_base_url: str | None = None
+    ai_problem: str | None = None  # .env dagi zaxira AI sozlamasidagi xato: bot ishlayveradi, /ai_kalit aytadi
 
 
 OFF_WORDS = ("off", "none", "0", "yoq", "yo'q")
@@ -238,6 +248,7 @@ def load_settings() -> Settings:
 
     meta = _meta_settings()
     instabot = _instabot_settings()
+    backup_ai = _ai_settings(api_key)
 
     return Settings(
         telegram_token=token,
@@ -283,7 +294,76 @@ def load_settings() -> Settings:
         advice_effort=advice_effort,
         **meta,
         **instabot,
+        **backup_ai,
     )
+
+
+AI_KEY_ENV = {"claude": "ANTHROPIC_BACKUP_KEYS", "openai": "OPENAI_API_KEY", "gemini": "GEMINI_API_KEY"}
+AI_MODEL_ENV = {"openai": "OPENAI_MODELS", "gemini": "GEMINI_MODELS"}
+AI_BACKUP_LIMIT = 8  # jami zaxira kalitlar
+
+
+def split_keys(raw: str | None) -> list[str]:
+    """Vergul (yoki bo'shliq, nuqtali vergul) bilan yozilgan kalitlar ro'yxati — takrorlarsiz, tartibi saqlanadi."""
+    return list(dict.fromkeys(part for part in re.split(r"[\s,;]+", raw or "") if part))
+
+
+def tier_models(raw: str | None, default: tuple[str, ...]) -> tuple[tuple[str, ...], str | None]:
+    """«arzon,o'rta,kuchli» — uchta model; kam yozilsa oxirgisi takrorlanadi. Ikkinchi qiymat — xato matni."""
+    names = [part.removeprefix("models/") for part in re.split(r"[\s,;]+", raw or "") if part]
+    if not names:
+        return default, None
+    if any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:\-]{1,80}", name) for name in names):
+        return default, "model nomi noto'g'ri"
+    names = (names + [names[-1]] * 3)[:3]
+    return tuple(names), None
+
+
+def _ai_settings(main_key: str | None) -> dict:
+    """Zaxira AI (v1.22) — ixtiyoriy: xato yozilgan kalit tashlab ketiladi, bot to'xtamaydi, /ai_kalit sababini aytadi."""
+    problems: list[str] = []
+    backups: list[tuple[str, str]] = []
+    for kind in KINDS:
+        name = AI_KEY_ENV[kind]
+        for key in split_keys(_env(name)):
+            if not KEY_SHAPE.match(key):
+                problems.append(f"{name} ichidagi kalit ko'rinishi noto'g'ri — to'liq, bo'shliqsiz yozing")
+            elif kind == "claude" and key == main_key:
+                continue  # asosiy kalitning o'zi zaxira bo'la olmaydi
+            elif kind == "claude" and detect_kind(key) not in ("claude", ""):
+                problems.append(f"{name} — bu Claude kaliti emas (sk-ant-… bo'lishi kerak)")
+            elif (kind, key) not in backups:
+                backups.append((kind, key))
+    if len(backups) > AI_BACKUP_LIMIT:
+        problems.append(f"zaxira kalitlar ko'p — birinchi {AI_BACKUP_LIMIT} tasi olindi")
+        backups = backups[:AI_BACKUP_LIMIT]
+    models: dict[str, tuple[str, ...]] = {}
+    for kind, default in (("openai", OPENAI_TIERS), ("gemini", GEMINI_TIERS)):
+        models[kind], problem = tier_models(_env(AI_MODEL_ENV[kind]), default)
+        if problem:
+            problems.append(f"{AI_MODEL_ENV[kind]} — {problem} (masalan {','.join(default)})")
+    bases: dict[str, str | None] = {}
+    for kind, name in (("openai", "OPENAI_BASE_URL"), ("gemini", "GEMINI_BASE_URL")):
+        url = _env(name)
+        if url and not re.fullmatch(r"https://[A-Za-z0-9.\-]+(?::\d{1,5})?(?:/[A-Za-z0-9._~%/\-]*)?", url):
+            problems.append(f"{name} https:// bilan boshlanadigan manzil bo'lsin")
+            url = None
+        bases[kind] = url.rstrip("/") if url else None
+    try:
+        retry = _int("AI_FAILOVER_RETRY_MIN", 30, 1, 1440)
+    except ConfigError as exc:
+        problems.append(str(exc))
+        retry = 30
+    return {
+        "ai_backups": tuple(backups),
+        "openai_models": models["openai"],
+        "gemini_models": models["gemini"],
+        "ai_retry_minutes": retry,
+        "ai_backup_stream": _bool("AI_BACKUP_STREAM", True),
+        "openai_base_url": bases["openai"],
+        "gemini_base_url": bases["gemini"],
+        "ai_problem": "; ".join(dict.fromkeys(problems)) or None,
+    }
 
 
 def _instabot_settings() -> dict:

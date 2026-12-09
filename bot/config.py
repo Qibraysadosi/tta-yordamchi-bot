@@ -5,6 +5,7 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Mapping
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from aiogram.utils.token import TokenValidationError, validate_token
@@ -20,8 +21,14 @@ class ConfigError(RuntimeError):
     pass
 
 
+# Sozlamalar manbai: odatda muhit (os.environ). load_settings(environ=…) uni vaqtincha almashtiradi — bot/envconf.py
+# yangi qiymatlarni .env ga yozishdan oldin xuddi shu tekshiruvdan o'tkazadi (v1.23)
+_SOURCE: Mapping[str, str] | None = None
+INCOMPLETE = "yozilmagan"  # juft sozlamaning ikkinchisi yo'q (Meta: token + kabinet; Instagram: manzil + kalit)
+
+
 def _env(name: str, default: str | None = None) -> str | None:
-    value = os.environ.get(name)
+    value = (os.environ if _SOURCE is None else _SOURCE).get(name)
     if value is None or not value.strip():
         return default
     return value.strip()
@@ -143,7 +150,20 @@ DEFAULT_GITHUB_REPO = "Qibraysadosi/tta-yordamchi-bot"
 META_API_VERSION = "v26.0"  # Graph / Marketing API (2026-07-29); eskirsa — .env da META_API_VERSION
 
 
-def load_settings() -> Settings:
+def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
+    """Sozlamalarni o'qiydi va tekshiradi. environ berilsa — muhit o'rniga shu lug'atdan (o'zgarishni saqlashdan
+    oldin sinash uchun; muhitning o'zi o'zgarmaydi)."""
+    global _SOURCE
+    if environ is None:
+        return _load()
+    previous, _SOURCE = _SOURCE, environ
+    try:
+        return _load()
+    finally:
+        _SOURCE = previous
+
+
+def _load() -> Settings:
     token = _env("TELEGRAM_BOT_TOKEN")
     api_key = _env("ANTHROPIC_API_KEY")
     owners_raw = _env("OWNER_IDS")
@@ -279,7 +299,7 @@ def load_settings() -> Settings:
         webapp_port=_int("WEBAPP_PORT", 8091, 1, 65535),
         files_max_bytes=_int("FILES_MAX_MB", 300, 10, 10_000) * 1024 * 1024,
         timezone=tz_name,
-        db_path=Path(_env("DB_PATH", "data/bot.db")),
+        db_path=Path(_env("DB_PATH", DEFAULT_DB_PATH)),
         system_prompt_path=Path(_env("SYSTEM_PROMPT_FILE", "prompts/system.md")),
         modes_dir=Path(_env("MODES_DIR", "prompts/modes")),
         github_repo=github_repo,
@@ -301,6 +321,19 @@ def load_settings() -> Settings:
 AI_KEY_ENV = {"claude": "ANTHROPIC_BACKUP_KEYS", "openai": "OPENAI_API_KEY", "gemini": "GEMINI_API_KEY"}
 AI_MODEL_ENV = {"openai": "OPENAI_MODELS", "gemini": "GEMINI_MODELS"}
 AI_BACKUP_LIMIT = 8  # jami zaxira kalitlar
+# Maxfiy sozlamalar (v1.23): qiymati hech qayerda ko'rsatilmaydi — Mini App va /sozlama faqat almashtiradi, loglarda
+# «…» bilan yopiladi (bot/logbuf.py). Yangi maxfiy sozlama qo'shilsa — shu ro'yxatga ham
+SECRET_ENV = (
+    "TELEGRAM_BOT_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BACKUP_KEYS", "OPENAI_API_KEY", "GEMINI_API_KEY",
+    "META_ACCESS_TOKEN", "META_APP_SECRET", "INSTABOT_KEY", "GITHUB_TOKEN",
+)
+DEFAULT_DB_PATH = "data/bot.db"
+
+
+def data_dir(environ: Mapping[str, str] | None = None) -> Path:
+    """data/ papkasi (baza, zaxiralar, loglar) — sozlamalar hali o'qilmagan paytda ham (DB_PATH bo'yicha)."""
+    raw = ((os.environ if environ is None else environ).get("DB_PATH") or "").strip() or DEFAULT_DB_PATH
+    return Path(raw).resolve().parent
 
 
 def split_keys(raw: str | None) -> list[str]:
@@ -381,9 +414,9 @@ def _instabot_settings() -> dict:
         problems.append("INSTABOT_KEY ko'rinishi noto'g'ri — Instagram botining TRAINER_WEB_KEY qiymatini to'liq yozing")
         key = None
     if raw_url and not _env("INSTABOT_KEY"):
-        problems.append("INSTABOT_KEY yozilmagan")
+        problems.append(f"INSTABOT_KEY {INCOMPLETE}")
     if _env("INSTABOT_KEY") and not raw_url:
-        problems.append("INSTABOT_URL yozilmagan")
+        problems.append(f"INSTABOT_URL {INCOMPLETE}")
     connected = bool(url and key)
     return {
         "instabot_url": url if connected else None,
@@ -408,9 +441,9 @@ def _meta_settings() -> dict:
         problems.append("META_ACCESS_TOKEN ko'rinishi noto'g'ri — Meta bergan tokenni to'liq, bo'shliqsiz yozing")
         token = None
     if token and not raw_account:
-        problems.append("META_AD_ACCOUNT_ID yozilmagan")
+        problems.append(f"META_AD_ACCOUNT_ID {INCOMPLETE}")
     if raw_account and not _env("META_ACCESS_TOKEN"):
-        problems.append("META_ACCESS_TOKEN yozilmagan")
+        problems.append(f"META_ACCESS_TOKEN {INCOMPLETE}")
     version = _env("META_API_VERSION", META_API_VERSION)
     if not re.fullmatch(r"v\d{1,3}\.\d{1,2}", version):
         problems.append(f"META_API_VERSION — masalan {META_API_VERSION}")

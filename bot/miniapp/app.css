@@ -490,3 +490,48 @@ a { color: var(--link); }
 .ig-q-ctx { margin-top: 8px; font-size: 13px; color: var(--hint); }
 .ig-q-ctx summary { cursor: pointer; color: var(--link); }
 .ig-q .btn { padding: 10px 12px; font-size: 15px; }
+
+/* --- v1.23: Admin → Server, Loglar, Sozlamalar --- */
+.tile.server { background: #334155; }
+.tile.settings { background: #6366f1; }
+.tile.logs { background: #0f766e; }
+.btn.small { width: auto; padding: 8px 12px; font-size: 14px; border-radius: 10px; gap: 6px; }
+.btn.small .ic { width: 16px; height: 16px; }
+.callout-actions { display: flex; gap: 8px; margin-top: 9px; }
+.title .badge { font-size: 12px; letter-spacing: 0; }
+.row .value.dim { opacity: 0.6; }
+.row[data-wrap] .sub, .row.env .sub { white-space: normal; }
+.row.env .value { max-width: 42%; }
+.ic.inline { display: inline-block; width: 14px; height: 14px; vertical-align: -2px; }
+.pre-text.mono, .logrow .lm { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+.pre-text.mono { font-size: 12.5px; line-height: 1.45; }
+.wait { text-align: center; padding: 72px 20px 20px; }
+.wait b { display: block; font-size: 18px; margin: 18px 0 6px; }
+.wait p { color: var(--hint); font-size: 14px; margin: 0 auto; max-width: 300px; }
+.spinner {
+  width: 44px; height: 44px; margin: 0 auto; border-radius: 50%; border: 4px solid color-mix(in srgb, var(--brand) 18%, transparent);
+  border-top-color: var(--brand); animation: spin 0.9s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
+.group.logs { margin-top: 10px; }
+.logrow {
+  display: flex; gap: 10px; width: 100%; padding: 9px 12px 9px 9px; text-align: left; background: none; border: 0;
+  border-left: 3px solid transparent; color: var(--text); font-size: 13px;
+}
+.logrow + .logrow, .log-sep + .logrow { border-top: 1px solid var(--sep); }
+.logrow:active { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.logrow.warning { border-left-color: var(--warn); }
+.logrow.error { border-left-color: var(--bad); }
+.logrow.old { opacity: 0.6; }
+.logrow .lt { flex: none; color: var(--hint); font-variant-numeric: tabular-nums; font-size: 12px; padding-top: 1px; }
+.logrow .lb { flex: 1; min-width: 0; }
+.logrow .ln { display: block; color: var(--hint); font-size: 12px; margin-bottom: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.logrow .lm {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere;
+  font-size: 12.5px; line-height: 1.4; white-space: pre-wrap;
+}
+.log-sep {
+  font-size: 12px; color: var(--hint); text-align: center; padding: 7px 12px; border-top: 1px solid var(--sep);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}

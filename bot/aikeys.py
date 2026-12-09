@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from . import envfile
+from . import envconf, envfile
 from .claude import ClaudeError, KeyCheck
 from .config import AI_BACKUP_LIMIT, AI_KEY_ENV
 from .llm import KEY_SHAPE, KIND_TITLES, KINDS, detect_kind
@@ -162,12 +162,14 @@ def find(ctx: "AppContext", ref: str | None) -> Provider | None:
 def _save(ctx: "AppContext", kind: str) -> str | None:
     """Shu turdagi zaxira kalitlarni .env ga yozadi; yozib bo'lmasa — sababi (kalit xotirada ishlayveradi)."""
     keys = [p.key for p in ctx.claude.chain.providers if p.kind == kind and not p.main]
+    change = {AI_KEY_ENV[kind]: ",".join(keys)}
+    data = ctx.settings.db_path.resolve().parent
     try:
-        envfile.update({AI_KEY_ENV[kind]: ",".join(keys)}, ctx.env_file,
-                       backup_dir=ctx.settings.db_path.resolve().parent / "backups")
+        envfile.update(change, ctx.env_file, envconf.environ_of(ctx), backup_dir=data / "backups")
     except envfile.EnvFileError as exc:
         log.warning("Zaxira AI kalitini .env ga yozib bo'lmadi: %s", exc)
         return str(exc)
+    envconf.keep(data, change)  # v1.23: sozlamalar «sinovda» bo'lsa — kalit ishonchli .env nusxasiga ham yoziladi
     return None
 
 

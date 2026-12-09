@@ -269,7 +269,7 @@ def test_stats_templates_and_admin(tmp_path):
 
             admin = await app.get("/api/admin")
             assert admin["password_set"] is False and admin["members"][0]["name"] == "Ali" and admin["version"] == "1.1.0"
-            assert admin["backups"] == [] and admin["budget"]["monthly"] == 100.0
+            assert admin["budget"]["monthly"] == 100.0 and (await app.get("/api/admin/server"))["versions"] == []
             await app.post("/api/admin/password", {"password": "123"}, status=400)
             await app.post("/api/admin/password", {"password": "Sinov@2026"})
             assert (await app.get("/api/admin"))["password_set"] is True
@@ -287,14 +287,15 @@ def test_stats_templates_and_admin(tmp_path):
 
             await app.post("/api/admin/backup")
             assert env.session.documents[-1][0].startswith("backup-") and env.session.documents[-1][0].endswith(".db")
-            err = await app.post("/api/admin/restore", status=409)
-            assert "zaxira" in err["message"].lower() or "yo'q" in err["message"].lower()
+            err = await app.post("/api/admin/update/stage", {"source": "restore"}, status=409)
+            assert err["error"] == "nothing" and "zaxira nusxa yo'q" in err["message"]
         finally:
             await app.close()
     run(go())
 
 
-def test_restore_from_app_sends_confirmation(tmp_path):
+def test_restore_from_app_is_confirmed_in_app(tmp_path):
+    """v1.23: oldingi versiyaga qaytish ilovaning o'zida tasdiqlanadi (chatga tasdiq so'rovi ketmaydi)."""
     async def go():
         app = await App().start(tmp_path)
         env = app.env
@@ -308,13 +309,20 @@ def test_restore_from_app_sends_confirmation(tmp_path):
             shutil.copytree(env.app_dir / "prompts", target / "prompts")
             shutil.copy2(env.app_dir / "requirements.txt", target / "requirements.txt")
             (target / "VERSION").write_text("1.0.0\n")
-            admin = await app.get("/api/admin")
-            assert admin["backups"][0]["version"] == "1.0.0"
-            res = await app.post("/api/admin/restore")
-            assert res["version"] == "1.0.0"
-            last = env.session.of("SendMessage")[-1]
-            assert "v1.1.0 → <b>v1.0.0</b>" in last.text and last.reply_markup.inline_keyboard[0][0].callback_data.startswith("up:")
-            assert OWNER in env.ctx.staged
+            status = await app.get("/api/admin/server")
+            assert status["versions"][0]["version"] == "1.0.0" and status["staged"] is None
+            env.session.clear()
+            staged = (await app.post("/api/admin/update/stage", {"source": "restore"}))["staged"]
+            assert (staged["version"], staged["current"], staged["restore"]) == ("1.0.0", "1.1.0", True)
+            assert not env.session.of("SendMessage") and env.ctx.staged[OWNER].id == staged["id"]
+            assert (await app.get("/api/admin/server"))["staged"]["id"] == staged["id"]  # ilova qayta ochilsa ham ko'rinadi
+
+            await app.post("/api/admin/update/apply", {"id": "boshqa"}, status=409)
+            done = await app.post("/api/admin/update/apply", {"id": staged["id"]})
+            assert done["restore"] and done["version"] == "1.0.0" and "v1.0.0 tiklandi" in done["message"]
+            await env.ctx.restart_task
+            assert env.ctx.restart_requested and env.ctx.updater.version == "1.0.0" and OWNER not in env.ctx.staged
+            assert env.ctx.updater.pending_file.exists()  # natijani bot qayta ishga tushgach chatga yozadi
         finally:
             await app.close()
     run(go())

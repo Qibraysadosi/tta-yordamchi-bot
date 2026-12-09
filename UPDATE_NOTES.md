@@ -1,7 +1,8 @@
-🔁 v1.22.0 — Zaxira AI: Claude krediti tugasa ham bot ishlayveradi
-• Asosiy Claude kaliti javob bermasa (pul tugadi, kalit bekor qilindi, limit, server band), bot o'zi zaxira kalitga o'tadi: boshqa akkauntdagi Claude kaliti → OpenAI → Gemini. Tuzalgach o'zi qaytadi va sizga xabar beradi
-• Zaxira AI ham internetdan qidiradi, PDF va rasm o'qiydi, fayl yaratadi, hisobot vositalarini ishlatadi. Modellar: GPT-5.6 Luna / 6.2 Sol / 6.2 Astra va Gemini 3.5 Flash-Lite / 4 Hydrogen / 4 Carbon (Haiku / Sonnet / Opus-Fable o'rniga)
-• Kalit qo'shish: kalitni shu chatga yuboring (xabar darhol o'chiriladi) yoki Mini App → Admin → AI kalitlari. /ai_kalit — navbat, holat, olib tashlash
-• /ai_kalit sinov — har kalitni haqiqiy so'rovlar bilan tekshiradi: matn, internet qidiruvi, vositalar, PDF
-• Javob ostida haqiqatda javob bergan model ko'rinadi (🔁 GPT-6.2 Sol); zaxira AI sarfi oylik Claude kreditiga kirmaydi — /xarajat da alohida qator
-• Diqqat: zaxira AI ishlaganda savol va fayllar o'sha xizmatga (OpenAI yoki Google) yuboriladi
+🖥 v1.23.0 — Server boshqaruvi va sozlamalar: serverga kirmasdan, Telegram'dan
+• Mini App → Admin → Server: versiya, ishlash vaqti, baza va disk hajmi, zaxira. GitHub'dan yangilash va oldingi versiyaga qaytish endi shu ilovaning o'zida tasdiqlanadi — bot qaytgach ilova o'zi yangilanadi
+• Loglar: oxirgi yozuvlar, ogohlantirish va xatolar, qidiruv, to'liq fayl chatga. Kalit va tokenlar loglarda «…» bilan yopilgan. Chatda: /loglar
+• Qayta ishga tushirish: ilovada yoki /qayta_ishga — tayyor bo'lgach bot o'zi yozadi
+• Sozlamalar (.env): modellar, kredit, qidiruv, zaxira vaqti, Meta Ads, Instagram — ilovadan yoki /sozlama NOM qiymat. Qiymat saqlashdan oldin tekshiriladi; kalit va tokenlar ko'rsatilmaydi, faqat almashtiriladi
+• O'zgarish qayta ishga tushgach kuchga kiradi. Baribir ishga tushmasa — oldingi sozlamalar o'zi tiklanadi va sababi sizga yoziladi
+• Xavfsizlik uchun yangilanish manbai, egalar va API manzillari ilovadan emas, faqat chatdagi /sozlama orqali o'zgaradi
+• /server — hammasi bir joyda: holat, loglar, sozlamalar, qayta ishga tushirish

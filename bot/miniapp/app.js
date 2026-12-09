@@ -71,7 +71,12 @@
       lock(data.message || 'Kirish yopiq');
       throw new Error(data.message || 'Ruxsat yo\'q');
     }
-    if (!res.ok) throw new Error(data.message || ('Xato ' + res.status));
+    if (!res.ok) {
+      const err = new Error(data.message || ('Xato ' + res.status));
+      err.code = data.error;  // masalan «busy» — chaqiruvchi boshqacha yo'l taklif qiladi
+      err.data = data;
+      throw err;
+    }
     return data;
   }
 
@@ -152,6 +157,24 @@
       }) : false;
     }
     return instaModule || null;
+  }
+  let adminModule = null;  // v1.23: Admin → Server, Loglar, Sozlamalar (admin.js; faqat egasi)
+  function adminMod() {
+    if (adminModule === null) {
+      adminModule = window.TTAAdmin ? window.TTAAdmin({
+        api, esc, row, toggleRow, chev, emptyState, skeleton, openSheet, closeSheet, toast, notify, guard, state,
+        rerender: () => render(), seq: () => renderSeq,
+      }) : false;
+    }
+    return adminModule || null;
+  }
+  function adminScreen() {  // #admin — bosh ekran; #admin/ai, #admin/server, #admin/logs, #admin/env, #admin/env-<guruh>
+    const p = state.param, m = adminMod();
+    if (p === 'ai') return renderAdminAI;
+    if (m && p === 'server') return m.render.server;
+    if (m && p === 'logs') return m.render.logs;
+    if (m && p && (p === 'env' || p.startsWith('env-'))) return m.render.env;
+    return renderAdmin;
   }
   function access() { return (state.me && state.me.access) || { ai: true, report: false }; }
   function sectionCount() { const a = access(); return (a.ai ? 1 : 0) + (a.report && report() ? 1 : 0) + (a.instagram && insta() ? 1 : 0); }
@@ -243,7 +266,7 @@
     if (state.route === 'choose') fn = renderChooser;
     else if (state.section === 'report') fn = report().render[state.route];
     else if (state.section === 'ig') fn = insta().render[state.route];
-    else fn = { home: renderHome, history: state.param ? renderConversation : renderHistory, files: renderFiles, stats: renderStats, admin: state.param === 'ai' ? renderAdminAI : renderAdmin }[state.route];
+    else fn = { home: renderHome, history: state.param ? renderConversation : renderHistory, files: renderFiles, stats: renderStats, admin: adminScreen() }[state.route];
     try {
       await fn(live);
     } catch (e) {
@@ -561,24 +584,28 @@
     const active = a.members.filter((m) => m.active), removed = a.members.filter((m) => !m.active);
     const member = (m) => '<label class="row"><span class="tile admin">' + icon('user') + '</span><span class="body"><div class="label">' + esc(m.name) + (m.username ? ' <span class="sub" style="display:inline">@' + esc(m.username) + '</span>' : '') + '</div>' +
       '<div class="sub">' + when(m.joined_at) + ' dan · davrda ' + money(m.cycle_cost) + '</div></span><span class="switch"><input type="checkbox" data-member="' + m.user_id + '"' + (m.active ? ' checked' : '') + '><span></span></span></label>';
+    const sv = a.server || { uptime: 0, pending: [] };
+    const svSub = 'v' + esc(a.version || '?') + ' · ' + uptimeText(sv.uptime) + (sv.logs && sv.logs.errors ? ' · ' + sv.logs.errors + ' ta xato' : '');
     $screen.innerHTML = '<div class="title">Admin panel<small>Faqat bot egasi ko\'radi</small></div>' +
-      '<div class="group">' +
-      row('admin', 'shield', 'Versiya', a.github_repo ? 'yangilash: pastdagi GitHub qatori yoki chatda /yangilash' : 'yangilash: chatda /yangilash → .zip', '<span class="value">v' + esc(a.version || '?') + '</span>', 'none') +
-      (a.github_repo ? row('admin', 'download', 'GitHub\'dan yangilash', esc(a.github_repo) + (a.update_check ? ' · har kuni tekshiriladi' : '') + ' — so\'nggi versiyani yuklab, tasdiqni chatga yuboradi', '<span class="value">yuklash</span>' + chev(), 'github') : '') +
-      row('template', 'key', 'Kirish paroli', a.password_set ? 'o\'rnatilgan' : 'o\'rnatilmagan — yangi odam kira olmaydi', '<span class="value">' + (a.password_set ? 'o\'zgartirish' : 'o\'rnatish') + '</span>' + chev(), 'password') +
+      (sv.pending.length ? '<div class="callout warn">' + icon('refresh') + '<div><b>' + sv.pending.length + ' ta sozlama kuchga kirmagan</b> — bot qayta ishga tushgach ishlaydi.' +
+        '<div class="callout-actions"><button class="btn small" data-action="srv-restart">' + icon('power') + 'Qayta ishga tushirish</button></div></div></div>' : '') +
+      '<div class="group"' + (sv.pending.length ? ' style="margin-top:12px"' : '') + '>' +
+      row('server', 'server', 'Server' + (sv.newer ? '<span class="badge ok">v' + esc(sv.newer) + ' bor</span>' : ''), svSub, chev(), 'go', 'data-to="admin/server"') +
+      row('settings', 'sliders', 'Sozlamalar', 'modellar, kredit, zaxira, ulanishlar', chev(), 'go', 'data-to="admin/env"') +
       aiRow(a.ai || { backups: [] }) +
+      row('template', 'key', 'Kirish paroli', a.password_set ? 'o\'rnatilgan' : 'o\'rnatilmagan — yangi odam kira olmaydi', '<span class="value">' + (a.password_set ? 'o\'zgartirish' : 'o\'rnatish') + '</span>' + chev(), 'password') +
       '<div class="meter-row"><div class="k"><span>Kredit sarfi, ' + when(b.cycle_start ? b.cycle_start + 'T00:00:00' : '') + '</span><span>' + money(b.used_all) + (b.monthly > 0 ? ' / $' + b.monthly + ' (' + Math.round(b.percent) + '%)' : '') + '</span></div><div class="bar"><i style="width:' + pct + '%"></i></div></div>' +
       '</div>' +
       rulesSection(a.rules || { items: [], total: 0, limit: 3000 }) +
       '<div class="section"><div class="section-h">Foydalanuvchilar · ' + active.length + ' ta faol</div>' +
       (a.members.length ? '<div class="group">' + active.map(member).join('') + removed.map(member).join('') + '</div><p class="note">Tumbler o\'chirilsa, odam botga kira olmaydi; qayta yoqish mumkin.</p>' :
         '<div class="group">' + emptyState('users', 'Hali hech kim kirmagan', 'Parolni o\'rnatib, kerakli odamga ayting.') + '</div>') + '</div>' +
-      '<div class="section"><div class="section-h">Zaxira va versiyalar</div><div class="group">' +
-      row('backup', 'database', 'Zaxira nusxa', a.backup_time ? 'baza ' + esc(a.backup_label || ('har kuni ' + a.backup_time + ' da')) + ' chatga keladi' : 'avtomatik zaxira o\'chiq', '<span class="value">hozir olish</span>' + chev(), 'backup') +
-      (a.backups.length ? a.backups.map((v, i) => row('history', 'rotate', 'v' + esc(v.version), v.created_at ? when(v.created_at, true) + ' da saqlangan' : '', i === 0 ? '<span class="value">qaytish</span>' + chev() : '', i === 0 ? 'restore' : 'none')).join('') :
-        row('history', 'rotate', 'Oldingi versiya yo\'q', 'zaxira birinchi /yangilash da paydo bo\'ladi', '', 'none')) +
-      '</div><p class="note">Qaytish tasdig\'i chatga keladi — bot 10–30 soniyaga qayta ishga tushadi.</p></div>' +
-      '<p class="note">Egalar: ' + a.owner_ids.join(', ') + ' · standart model: ' + esc(a.default_model) + '</p>';
+      '<p class="note">Yangilash, zaxira, loglar va qayta ishga tushirish — «Server» bo\'limida. Egalar: ' + a.owner_ids.join(', ') + ' · standart model: ' + esc(a.default_model) + '</p>';
+  }
+  function uptimeText(s) {
+    s = Math.max(0, Math.floor(s || 0));
+    const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+    return d || h || m ? (d ? d + ' kun' : h ? h + ' soat' : m + ' daq') + ' ishlayapti' : 'hozirgina ishga tushdi';
   }
   // ------------------------------------------------------------ ADMIN → AI KALITLARI (v1.22)
   const AI_ICON = { claude: 'sparkles', openai: 'cpu', gemini: 'globe' };
@@ -738,13 +765,11 @@
       password: passwordSheet,
       'password-off': () => guard(async () => { await api('api/admin/password', { method: 'POST', body: { remove: true } }); closeSheet(); toast('Parol o\'chirildi'); render(); }),
       backup: () => guard(async () => { toast('Zaxira olinmoqda…'); await api('api/admin/backup', { method: 'POST', body: {} }); notify('success'); toast('Zaxira nusxa chatga yuborildi'); }),
-      restore: () => guard(async () => { const r = await api('api/admin/restore', { method: 'POST', body: {} }); notify('warning'); toast('Tasdiqlash so\'rovi chatga yuborildi (v' + r.version + ')'); }),
-      github: () => guard(async () => { toast('GitHub\'dan yuklanmoqda…'); const r = await api('api/admin/github', { method: 'POST', body: {} }); notify('warning'); toast('Tasdiqlash so\'rovi chatga yuborildi (v' + r.current + ' → v' + r.version + ')'); }),
     };
     if (actions[action]) actions[action]();
     else {
       const r = report();
-      const m = action.startsWith('ig-') ? insta() : null;
+      const m = action.startsWith('ig-') ? insta() : /^(srv|log|env)-/.test(action) ? adminMod() : null;
       if (m && m.actions[action]) m.actions[action](el);
       else if (r && r.actions[action]) r.actions[action](el);
     }
@@ -758,6 +783,10 @@
     } else if (t.dataset.igtoggle) {
       haptic('light');
       const m = insta();
+      if (m) m.change(t);
+    } else if (t.dataset.envtoggle) {
+      haptic('light');
+      const m = adminMod();
       if (m) m.change(t);
     } else if (t.dataset.toggle) {
       haptic('light');
@@ -779,6 +808,9 @@
       const q = e.target.value.trim();
       const seq = renderSeq;
       searchTimer = setTimeout(() => renderHistory(() => seq === renderSeq && !state.locked, q).catch((err) => toast(err.message)), 300);
+    } else if (e.target.dataset.search === 'logs') {
+      const m = adminMod();
+      if (m) m.input(e.target);
     }
   });
   document.addEventListener('submit', (e) => {
@@ -808,6 +840,9 @@
       guard(async () => { await api('api/admin/password', { method: 'POST', body: { password: fd.get('password') } }); closeSheet(); notify('success'); toast('Parol o\'rnatildi'); render(); });
     } else if (kind.startsWith('ig-')) {
       const m = insta();
+      if (m && m.forms[kind]) m.forms[kind](fd);
+    } else if (kind.startsWith('env-')) {
+      const m = adminMod();
       if (m && m.forms[kind]) m.forms[kind](fd);
     } else {
       const r = report();

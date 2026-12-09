@@ -155,6 +155,21 @@ def update(changes: Mapping[str, str | None], path: Path | None = None,
     _apply(changes, environ)
 
 
+def restore(text: str, path: Path | None = None) -> None:
+    """Faylni berilgan matn bilan butunlay almashtiradi (v1.23: xato sozlamadan keyin oldingi .env ni qaytarish).
+    Egasi va ruxsatlari saqlanadi, yozish atomik; yozib bo'lmasa — EnvFileError."""
+    path = path or env_path()
+    try:
+        info = path.stat() if path.is_file() else None
+        mode = stat.S_IMODE(info.st_mode) if info is not None else 0o600
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_name(path.name + ".tmp")
+        _write(temp, text, mode, info)
+        os.replace(temp, path)
+    except OSError as exc:
+        raise EnvFileError(f".env fayliga yozib bo'lmadi ({type(exc).__name__}: {exc.strerror or exc})") from exc
+
+
 def _apply(changes: Mapping[str, str | None], environ: MutableMapping[str, str]) -> None:
     for name, value in changes.items():
         environ[name] = value or ""

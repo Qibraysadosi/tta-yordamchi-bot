@@ -5,6 +5,7 @@ Claude API asosida ishlaydigan shaxsiy Telegram bot. Max tarifidagi oylik $100 A
 ## Imkoniyatlar
 
 - **Zaxira AI (🔑 /ai_kalit, v1.22):** Claude kreditida pul tugasa, kalit bekor qilinsa yoki Anthropic serverlari band bo'lsa — bot o'zi zaxira kalitga o'tadi (boshqa akkauntdagi Claude kaliti, OpenAI yoki Google Gemini) va ishlayveradi: internet qidiruvi, PDF va rasm o'qish, fayl yaratish, hisobot vositalari bilan. Asosiy kalit tuzalgach o'zi qaytadi va sizga xabar beradi. Kalitni chatga yuborasiz (xabar darhol o'chiriladi) yoki Mini App → Admin → AI kalitlari. Batafsil — pastda «Zaxira AI»
+- **Server boshqaruvi va sozlamalar (🖥 /server, ⚙️ /sozlama, v1.23):** serverga kirmasdan — Mini App → Admin → **Server**: versiya, ishlash vaqti, baza va disk hajmi, GitHub'dan yangilash va oldingi versiyaga qaytish (shu ilovaning o'zida tasdiqlanadi), baza zaxirasi, loglar (kalit va tokenlar yopilgan), qayta ishga tushirish. **Sozlamalar**: serverdagi `.env` qiymatlari — modellar, kredit, qidiruv, zaxira vaqti, Meta Ads va Instagram ulanishi — ilovadan yoki chatdagi `/sozlama` bilan; qiymat saqlashdan oldin tekshiriladi, maxfiy qiymatlar ko'rsatilmaydi (faqat almashtiriladi). Batafsil — pastda «Server boshqaruvi va sozlamalar»
 - **Mini App (📱 /ilova):** Telegram ichidagi ilova — sozlamalar (model, fikrlash, qidiruv, rejim), suhbatlar tarixi va qidiruv, yaratilgan fayllar galereyasi, xarajat grafiklari, egasi uchun admin panel; Telegram mavzusiga mos yorug'/qorong'i ko'rinish. Chatning menyu tugmasidan yoki /ilova bilan ochiladi (sozlash: pastda «Mini App»)
 - **Call center hisobotlari (📊 /hisobot):** bot lidlar guruhida operatorlarning reaksiya va izohlarini o'qiydi (izohni AI tahlil qiladi) va har kuni 19:00 da rahbarlar guruhiga jadval yuboradi: kim nechta lidga qo'ng'iroq qildi, nechtasi keladi / ko'tarmadi / kelmaydi, kurslar va rad sabablari. Hech kim belgilamagan lid haqida operatorlarga eslatadi. Sozlash — Mini App → Hisobotlar (pastda «Call center hisobotlari»)
 - **Vazifalar (📋 /vazifa):** «#vazifa @username nima qilish kerak, qachongacha» — guruhda yoki botga lichkada. Bot ✍️ qo'yadi, muddatida «📋 Vazifalar» guruhida ijrochini belgilab «Bajardingizmi?» deb so'raydi (Ha / Yo'q), javob bo'lmasa qayta so'raydi va sizga xabar beradi. Takroriy vazifalar («har dushanba») ham bor; ro'yxat — /vazifalar va Mini App
@@ -81,6 +82,10 @@ Bot fayl yaratganda javob ostida «📎 1» (yuborilgan fayllar soni) ko'rinadi.
 | `/qaytarish` | Oldingi versiyaga qaytish |
 | `/kod` | Botning joriy kodi (.zip) — yangi funksiya so'raganda Claude'ga yuborish uchun |
 | `/zaxira` | Bazaning zaxira nusxasini hozir olish |
+| `/server` (`/holat`) | Server holati: versiya, ishlash vaqti, baza va disk hajmi, zaxira, yangi versiya, kuchga kirmagan sozlamalar; tugmalar — qayta ishga tushirish, loglar, sozlamalar |
+| `/loglar` (`/logs`) | Oxirgi ogohlantirish va xatolar; `/loglar hammasi` — hamma yozuvlar, `/loglar xato` — faqat xatolar, `/loglar fayl` — to'liq log fayl (kalit va tokenlar yopilgan) |
+| `/qayta_ishga` (`/restart`) | Botni qayta ishga tushirish (tasdiq bilan, 10–30 soniya); tayyor bo'lgach bot o'zi yozadi |
+| `/sozlama` (`/settings`) | Serverdagi `.env` sozlamalari: ro'yxat; `/sozlama MAX_TOKENS` — batafsil; `/sozlama MAX_TOKENS 64000` — o'zgartirish; `/sozlama MAX_TOKENS standart` — standartga qaytarish. Kalit yoki token yozilgan xabar darhol o'chiriladi |
 | `/hisobot` (`/report`) | Call center hisoboti — hozirgi holat; «Rahbarlarga yuborish» tugmasi |
 | `/guruhlar` (`/groups`) | Bot kuzatayotgan guruhlar va ularning turi (lidlar / rahbarlar / vazifalar) |
 | `/vazifa` (`/task`) | Vazifa berish: `/vazifa @username nima qilish kerak, qachongacha` (yoki shunchaki `#vazifa …`) |
@@ -135,7 +140,7 @@ Tekshirish: serverda `curl -s http://127.0.0.1:8091/health` → `{"ok": true, ..
 
 Ilova ikki bo'limdan iborat, ochilganda tanlanadi: **AI yordamchi** (egasi va parol bilan kirganlar) va **Hisobotlar** (egasi va «Kirish» ro'yxatidagi rahbarlar; quyida). Faqat bittasiga ruxsati borga tanlov chiqmaydi.
 
-AI bo'limi nimalarni qiladi: model/fikrlash/qidiruv/rejimni almashtiradi, chatga savol yuboradi (javob chatda yoziladi), eski suhbatni davom ettiradi, bot yaratgan fayllarni qayta yuboradi yoki yuklab beradi (nusxalar `data/files/` da, har foydalanuvchi uchun `FILES_MAX_MB`), 30 kunlik sarf grafigi va modellar bo'yicha taqsimot; egasi uchun — parol, foydalanuvchilar, zaxira nusxa, GitHub'dan yangilash va oldingi versiyaga qaytish (tasdiq chatga keladi).
+AI bo'limi nimalarni qiladi: model/fikrlash/qidiruv/rejimni almashtiradi, chatga savol yuboradi (javob chatda yoziladi), eski suhbatni davom ettiradi, bot yaratgan fayllarni qayta yuboradi yoki yuklab beradi (nusxalar `data/files/` da, har foydalanuvchi uchun `FILES_MAX_MB`), 30 kunlik sarf grafigi va modellar bo'yicha taqsimot; egasi uchun **Admin** — parol, foydalanuvchilar, ish qoidalari, AI kalitlari, **Server** (holat, yangilash va oldingi versiyaga qaytish — shu yerda tasdiqlanadi, zaxira, loglar, qayta ishga tushirish) va **Sozlamalar** (`.env` qiymatlari); batafsil — pastda «Server boshqaruvi va sozlamalar».
 
 ## Call center hisobotlari
 
@@ -343,13 +348,35 @@ Asosiy Claude kaliti (`ANTHROPIC_API_KEY`) javob bermay qolsa ham bot to'xtamayd
 
 Diqqat: zaxira AI javob berganda savol, suhbat tarixi va fayllar o'sha xizmatga (OpenAI yoki Google) yuboriladi. Gemini'ning bepul tarifida Google ma'lumotdan o'z mahsulotlarini yaxshilash uchun foydalanishi mumkin — maxfiy hujjatlar uchun pullik tarifdagi kalit qo'ying. Kalitlar faqat serverdagi `.env` da turadi; chatda, ilovada va logda faqat oxirgi 4 belgisi ko'rinadi. Jonli yozilishda muammo bo'lsa: `AI_BACKUP_STREAM=off`.
 
+## Server boshqaruvi va sozlamalar
+
+Serverga (SSH) kirmasdan bajariladigan ishlar (v1.23, faqat egasi): Mini App → Admin → **Server** va **Sozlamalar**, chatda `/server`, `/loglar`, `/qayta_ishga`, `/sozlama`.
+
+**Server** (Mini App) yoki `/server`:
+
+- **Holat:** versiya, qachondan beri ishlayapti, baza va `data/` hajmi, bo'sh disk, xotira, oxirgi zaxira, kunlik tekshiruv topgan yangi versiya.
+- **Yangilash:** «GitHub'dan yangilash» — yangi versiya bormi tekshiradi, bo'lsa yuklab, tekshirib, nima o'zgarishini (versiya, izohlar, o'zgaradigan fayllar) ko'rsatadi → **O'rnatish** shu oynada bosiladi. Keyin ilova bot qaytishini kutadi va yangi versiya bilan o'zi yangilanadi; yangi versiya ishga tushmasa — eskisi tiklanadi va ilova buni aytadi. «Oldingi versiyaga qaytish» ham shu tartibda. Yangi versiya yo'q bo'lsa — «Qayta o'rnatish» (versiya raqami o'zgarmagan tuzatishlarni olish uchun). Natija chatga ham yoziladi.
+- **Zaxira:** baza nusxasini hozir chatga yuborish; avtomatik zaxira jadvali va oxirgi zaxira kuni.
+- **Loglar** (`/loglar`): oxirgi yozuvlar — hammasi, ogohlantirishlar yoki faqat xatolar, qidiruv; yozuv bosilsa to'liq matni (xato izi) ochiladi; «Chatga fayl» — to'liq log. Bot qayta ishga tushgandan keyin oldingi ishga tushirishning oxirgi yozuvlari ham ko'rinadi (`data/logs/bot.log`, 2 × 512 KB). Kalit va tokenlar loglarga yozilayotganda «…» bilan yopiladi — ekranda ham, faylda ham yo'q.
+- **Qayta ishga tushirish** (`/qayta_ishga`): tasdiqdan keyin bot 10–30 soniyaga qayta ishga tushadi va tayyor bo'lgach «✅ Bot qayta ishga tushdi» deb yozadi. Javob yozilayotgan bo'lsa — kutishni yoki «baribir»ni tanlaysiz.
+
+**Sozlamalar** (Mini App) yoki `/sozlama` — serverdagi `.env` fayli:
+
+- Guruhlar: AI modellari, suhbat va qidiruv, kredit, zaxira va vaqt, hisobotlar, Meta Ads, Instagram boti, zaxira AI, kirish va manba. Har sozlamada hozirgi qiymat, standart qiymat va izoh; tanlovlar — ro'yxatdan, yoqish/o'chirish — tumbler bilan.
+- **Tekshiruv:** qiymat `.env` ga yozilishidan oldin botning o'z tekshiruvidan o'tadi — bot ishga tushmaydigan yoki ulanishni jim o'chirib qo'yadigan qiymat saqlanmaydi (masalan, `MAX_TOKENS 5`, noto'g'ri vaqt zonasi, yarim yozilgan token). Asosiy Claude kaliti almashtirilganda bitta qisqa so'rov bilan sinaladi.
+- **Maxfiy qiymatlar** (kalit, token) hech qayerda ko'rsatilmaydi — faqat «o'rnatilgan …abcd» va yangi qiymat kiritish. Chatda kalit yozilgan xabar darhol o'chiriladi.
+- **Kuchga kirishi:** o'zgarish bot qayta ishga tushgach ishlaydi — ilova va `/server` kuchga kirmagan sozlamalarni ko'rsatadi va «Qayta ishga tushirish»ni taklif qiladi (`docker compose up` shart emas: bot ishga tushganda `.env` ni o'zi qayta o'qiydi).
+- **Xavfsizlik to'ri:** har o'zgarishdan oldingi `.env` nusxasi `data/backups/env-*.bak` da (oxirgi 5 ta). Agar baribir bot yangi sozlamalar bilan ishga tusha olmasa, o'zgarishdan oldingi (ishlab turgan) `.env` o'zi tiklanadi, bot ishga tushadi va sizga sababini yozadi.
+- **Ilovadan o'zgarmaydiganlar** (🔒): yangilanish manbai (`GITHUB_REPO`, `GITHUB_BRANCH`, `GITHUB_TOKEN`), egalar (`OWNER_IDS`), ilova manzili (`WEBAPP_URL`) va zaxira AI manzillari (`OPENAI_BASE_URL`, `GEMINI_BASE_URL`) — faqat chatda: `/sozlama GITHUB_BRANCH main`. Sababi: ilova sessiyasi birovning qo'liga tushsa ham bot kodi manbasini almashtirib yoki kalitlarni boshqa manzilga yo'naltirib bo'lmasin. O'zingizni egalar ro'yxatidan chiqarib bo'lmaydi. `TELEGRAM_BOT_TOKEN` faqat serverdagi `.env` da o'zgartiriladi (xato token botni butunlay o'chiradi). Instagram boti manzili ilovada o'zgarsa, uning kaliti ham qayta kiritiladi.
+- Zaxira AI kalitlari — alohida bo'limda: `/ai_kalit` yoki Admin → AI kalitlari (ular darhol ishlaydi, qayta ishga tushirish kerak emas).
+
 ## Ishlab chiquvchilar uchun
 
 - `CLAUDE.md` — loyiha qoidalari va kod xaritasi (Claude Code avtomatik o'qiydi); `docs/TZ.md` — keyingi funksiyalarning texnik topshirig'i (32 ta paket).
 - Testlar: `pip install -r requirements-dev.txt && python -m pytest` (soxta Telegram va Anthropic bilan, ~30 s); `python tests/e2e/e2e.py` — haqiqiy launcher bilan yangilanish/qaytarish sinovi.
 - Chiqarish: `VERSION` + `UPDATE_NOTES.md` → testlar → `git push` → `python scripts/build_release.py --publish` → `dist/claude-telegram-bot-v….zip` (maxfiy satrlar tekshiriladi) + GitHub Release `v<VERSION>` shu zip bilan → egasi botda `/yangilash github`. `--publish`siz faqat zip yig'iladi (botga `/yangilash` + .zip).
 - `--publish`: `gh` CLI (kirilgan bo'lsa) yoki REST orqali — muhitdagi `GITHUB_TOKEN`/`GH_TOKEN` (fine-grained, Contents: Read and write); ixtiyoriy `--repo owner/name`, `--branch main`. Repo'da hali birorta Release bo'lmasa, bot `main` tarmog'i arxividan o'rnatadi (versiya undagi `VERSION` dan, release izohlarisiz). Birinchi Release chiqqach bot doim so'nggi Release'ni oladi — har paketda `--publish` kerak, oddiy push yetarli emas.
-- Claude Code ish tartibi: paket tayyor → `VERSION` + `UPDATE_NOTES.md` → testlar → push → `build_release.py --publish` → egasi botda `/yangilash github`.
+- Claude Code ish tartibi: paket tayyor → `VERSION` + `UPDATE_NOTES.md` → testlar → push → `build_release.py --publish` → egasi botda `/yangilash github` (yoki Mini App → Admin → Server). Claude'ning bulutdagi sessiyasida Release yaratish taqiqlangan (GitHub 403) — u yerda `main` ga push yetarli: repo'da Release yo'q ekan, bot `main` arxividan o'rnatadi.
 - Mini App skrinshotlari: `python scripts/miniapp_shots.py` (Playwright) → `docs/screens/`.
 
 ## Sinov boti
@@ -390,7 +417,7 @@ Keyingi safar yangi funksiya so'raganingizda, avval botdan `/kod` bilan joriy ko
 
 Zip ko'chirmasdan: yangi versiya GitHub'ga chiqqach, botga `/yangilash github` deb yozasiz — bot arxivni o'zi yuklab, yuqoridagi tekshiruv va tasdiq bilan o'rnatadi. Zaxira, avtomatik tiklash va `/qaytarish` bu usulda ham xuddi shunday ishlaydi.
 
-`.env` sozlamalari (hammasi ixtiyoriy; o'zgartirgach `docker compose up -d --force-recreate`):
+`.env` sozlamalari (hammasi ixtiyoriy; serverda o'zgartirgach `docker compose up -d --force-recreate`, yoki chatda `/sozlama GITHUB_BRANCH main` → `/qayta_ishga`; `UPDATE_CHECK` — Mini App → Sozlamalar'da ham):
 
 | Sozlama | Ma'nosi |
 |---|---|
@@ -406,7 +433,7 @@ Buyruqlar (faqat egasi):
 - `/yangilash github` (`/yangilash git`, `/update github`) — bot so'nggi Release'dagi `claude-telegram-bot-vX.Y.Z.zip` ni yuklaydi (Release'da zip bo'lmasa — uning manba arxivi; Release umuman bo'lmasa — `GITHUB_BRANCH` arxivi), uni yuborilgan .zip kabi tekshiradi (tuzilma, sintaksis, hajm ≤ 20 MB) va «📦 Yangilanish: v1.5.0 → v1.6.0», manba (release/tag), o'zgargan fayllar ro'yxati va izohlarni ko'rsatadi → **✅ O'rnatish** / **❌ Bekor**. Tasdiqdan keyin odatdagi yo'l: zaxira, qayta ishga tushish, yangi versiya ishlamasa avtomatik qaytish.
 - `/yangilash tekshir` (`check`) — faqat yangi versiya bor-yo'qligini aytadi, hech narsa yuklamaydi.
 - `/yangilash` — avvalgidek .zip kutadi; `GITHUB_REPO` sozlangan bo'lsa javob ostida «🐙 GitHub'dan yangilash» va «🔍 Yangi versiya bormi?» tugmalari chiqadi.
-- Mini App → Admin panel → «GitHub'dan yangilash» — arxivni yuklab, tasdiqni chatga yuboradi.
+- Mini App → Admin → Server → «GitHub'dan yangilash» — tekshiradi, yuklaydi va shu ilovaning o'zida tasdiqlatadi (v1.23); bot qaytgach ilova yangi versiya bilan o'zi yangilanadi.
 
 Xatolar: `GITHUB_REPO=off` — «GitHub'dan yangilash o'chiq» (sozlama yozilmagan bo'lsa standart repo ishlatiladi); yopiq repo tokensiz yoki token noto'g'ri — `.env` ga `GITHUB_TOKEN` yozish so'raladi; release yo'q va `GITHUB_BRANCH` noto'g'ri — tarmoqni tekshirish so'raladi; GitHub so'rovlar chegarasi (rate limit) — biroz kuting yoki token qo'shing; tarmoq xatosi — keyinroq qayta urinib ko'ring. Xato bo'lganda joriy versiya o'zgarmaydi.
 
@@ -445,8 +472,9 @@ Skript oxirida «✅ TAYYOR» chiqadi. Qo'shimcha sozlamalar (`DEFAULT_MODEL`, `
 
 | Vazifa | Buyruq (`/root/claude-telegram-bot` ichida) |
 |---|---|
-| Loglarni ko'rish | `docker compose logs -f --tail 100` |
-| Qayta ishga tushirish (`.env` o'zgarganda) | `docker compose up -d --force-recreate` |
+| Loglarni ko'rish | Telegram'da `/loglar` yoki Mini App → Admin → Server → Loglar; serverda: `docker compose logs -f --tail 100` |
+| Qayta ishga tushirish | Telegram'da `/qayta_ishga` yoki Mini App → Admin → Server. `.env` qo'lda tahrirlangan bo'lsa ham shu yetarli (bot faylni o'zi qayta o'qiydi); faqat `WEBAPP_PORT` yoki `docker-compose.yml` o'zgarsa: `docker compose up -d --force-recreate` |
+| Sozlamani o'zgartirish | Telegram'da `/sozlama` yoki Mini App → Admin → Sozlamalar (yuqorida «Server boshqaruvi va sozlamalar») |
 | Yangilash | Telegram'da `/yangilash github` (GitHub'dan) yoki `/yangilash` + .zip (yuqoriga qarang). Faqat `Dockerfile`, `docker-compose.yml` yoki `launcher.py` o'zgarsa: fayllarni almashtirib → `docker compose up -d --build` |
 | To'xtatish | `docker compose down` |
 | Zaxira nusxa | `data/` papkasini saqlab qo'ying (baza va kod zaxiralari) |
@@ -474,15 +502,18 @@ Botning xulq-atvori `prompts/system.md` faylida. Uni tahrirlasangiz, keyingi xab
 
 | Belgi | Yechim |
 |---|---|
-| «⛔ Bu shaxsiy bot» | Parol o'rnatilmagan. Egasi `/parol ...` bilan o'rnatsin. Yangi egani qo'shish: ID'ni `.env` dagi `OWNER_IDS` ga yozing → `docker compose up -d --force-recreate` |
+| «⛔ Bu shaxsiy bot» | Parol o'rnatilmagan. Egasi `/parol ...` bilan o'rnatsin. Yangi egani qo'shish: chatda `/sozlama OWNER_IDS sizning_ID,yangi_ID` → `/qayta_ishga` (yoki ID'ni serverdagi `.env` ga yozing) |
 | Parol esdan chiqdi | Egasi parolsiz kiradi: `/parol YANGI_PAROL` bilan yangisini o'rnating |
 | «❌ vX ishga tushmadi — … tiklandi» | Bot eski versiyada ishlayapti. Xabardagi xato matnini Claude'ga yuboring |
 | «💳 API kredit tugadi» | Yangi oylik kreditni kuting yoki Console'da to'ldiring. Bunday paytda bot to'xtab qolmasligi uchun zaxira kalit qo'shing: `/ai_kalit` (yuqorida «Zaxira AI») |
 | Javob ostida «🔁 GPT-…» yoki «🔁 Gemini …» | Asosiy Claude kaliti javob bermayapti — bot zaxira AI bilan ishlamoqda. Sababi: `/ai_kalit`. Kredit to'ldirilgach bot 30 daqiqa ichida o'zi qaytadi (darhol: `/ai_kalit qayta`) |
 | «🔁 Zaxira AI ham javob bermadi» | Xabarda har kalitning sababi yozilgan. `/ai_kalit sinov` — qaysi kalit nimani qila olishini tekshiradi |
-| «🔑 ANTHROPIC_API_KEY noto'g'ri» | `.env` dagi kalitni tekshiring |
+| «🔑 ANTHROPIC_API_KEY noto'g'ri» | Yangi kalitni kiriting: Mini App → Admin → Sozlamalar → Kirish va manba → «Asosiy Claude kaliti» (yoki `/sozlama ANTHROPIC_API_KEY KALIT`), keyin `/qayta_ishga` |
+| Sozlamani o'zgartirdim — ishlamayapti | Sozlamalar bot qayta ishga tushgach kuchga kiradi: `/qayta_ishga` yoki ilovadagi «Qayta ishga tushirish» |
+| «⚠️ Yangi sozlamalar bilan bot ishga tushmadi — oldingi sozlamalar tiklandi» | Bot ishlayapti, `.env` o'zgarishdan oldingi holatda. Xabardagi xato qaysi sozlama yaroqsizligini aytadi — to'g'rilab qayta kiriting |
+| Ilovada «Bot hali qaytmadi» | Yangi kutubxonalar o'rnatilayotgan bo'lsa 1–3 daqiqa ketadi — «Qayta tekshirish»ni bosing. Yangi versiya ishga tushmagan bo'lsa, eskisi o'zi tiklanadi va chatga yoziladi |
 | «💸 xarajat limitiga yetildi» | Console → workspace limitini oshiring |
-| Bot umuman javob bermaydi | `docker compose logs`: token xato bo'lsa log aytadi; shu token bilan boshqa joyda bot ishlamayotganini tekshiring |
+| Bot umuman javob bermaydi | Serverda `docker compose logs --tail 100` (yoki `data/logs/bot.log`): token xato bo'lsa log aytadi; shu token bilan boshqa joyda bot ishlamayotganini tekshiring |
 | «GitHub'da … topilmadi yoki yopiq» | Repo yopiq (private) yoki `GITHUB_REPO` noto'g'ri (`Qibraysadosi/tta-yordamchi-bot` repo'si ochiq — token kerak emas). Faqat o'qish huquqli fine-grained token yarating (yuqorida «GitHub'dan yangilash») → `.env` ga `GITHUB_TOKEN=` → `docker compose up -d --force-recreate` |
 | Hisobotda qo'ng'iroqlar 0, lekin operatorlar belgilagan | Bot lidlar guruhida admin emas: guruh sozlamalari → Administratorlar → botni qo'shing. `/guruhlar` da guruh turi «📥 Lidlar» ekanini tekshiring |
 | Hisobot rasm emas, matn bo'lib keldi | Rahbarlar guruhida a'zolarga rasm yuborish taqiqlangan — guruh sozlamalarida ruxsat bering yoki botni admin qiling. Yoki Mini App → Sozlamalar → «Rasm ko'rinishida» o'chiq |

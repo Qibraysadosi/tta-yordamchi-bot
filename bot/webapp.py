@@ -26,22 +26,11 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.types import BufferedInputFile
 from aiohttp import web
 
-from . import aikeys, scheduler
+from . import aikeys, scheduler, server
 from .access import MIN_PASSWORD_LENGTH, hash_password
+from .adminapi import ServerAPI
 from .config import EFFORT_LEVELS
-from .github import GitHubError
-from .handlers import (
-    PASSWORD_KEY,
-    AppContext,
-    UpdateCancelled,
-    _confirm_keyboard,
-    billing_cycle_start,
-    github_check_text,
-    run_ai_test,
-    run_chat_for,
-    stage_from_github,
-    update_summary,
-)
+from .handlers import PASSWORD_KEY, AppContext, billing_cycle_start, run_ai_test, run_chat_for
 from .llm import KIND_TITLES
 from .models import AUTO_MODEL, MODELS, SELECTABLE_MODELS, label
 from .modes import MODES
@@ -50,7 +39,6 @@ from .reports.analysis import USAGE_UID as REPORT_USAGE_UID
 from .reports.api import ReportAPI
 from .reports.igapi import InstagramAPI
 from .rules import RULES_LIMIT
-from .updater import UpdateError
 
 log = logging.getLogger(__name__)
 
@@ -183,6 +171,7 @@ class WebApp:
         self._tasks: set[asyncio.Task] = set()  # /api/ask fon vazifalari (GC yig'ib olmasin)
         self.reports = ReportAPI(ctx, bot, UID, USER, ACCESS) if ctx.reports is not None else None
         self.instagram = InstagramAPI(ctx.reports) if ctx.reports is not None else None
+        self.server = ServerAPI(ctx, bot, UID)  # v1.23: server boshqaruvi va .env sozlamalari
         self.app = web.Application(client_max_size=2 * 1024 * 1024, middlewares=[self.auth_middleware])
         self._routes()
 
@@ -211,8 +200,7 @@ class WebApp:
         add("POST", "/api/admin/password", self.admin_password)
         add("POST", "/api/admin/members/{member_id}", self.admin_member)
         add("POST", "/api/admin/backup", self.admin_backup)
-        add("POST", "/api/admin/restore", self.admin_restore)
-        add("POST", "/api/admin/github", self.admin_github)
+        self.server.routes(add)  # /api/admin/server, …/logs, …/restart, …/update/*, …/env
         add("DELETE", "/api/admin/rules/{rule_id}", self.admin_rule_delete)
         add("GET", "/api/admin/ai", self.admin_ai)  # v1.22: zaxira AI kalitlari
         add("POST", "/api/admin/ai/keys", self.admin_ai_add)
@@ -297,7 +285,10 @@ class WebApp:
         )
 
     async def health(self, request: web.Request) -> web.Response:
-        return _json({"ok": True, "version": self.ctx.updater.version if self.ctx.updater else None})
+        """Kirishsiz: bot ishlayaptimi. «boot» — jarayon ishga tushgan vaqt: ilova qayta ishga tushirish yoki
+        yangilanishdan keyin bot qaytganini shu o'zgarganidan biladi."""
+        return _json({"ok": True, "version": self.ctx.updater.version if self.ctx.updater else None,
+                      "boot": int(server.STARTED)})
 
     # ------------------------------------------------------------------ profil va sozlamalar
     async def _settings_payload(self, uid: int) -> dict:
@@ -709,7 +700,6 @@ class WebApp:
              "joined_at": _when(m.joined_at, self.tz), "cycle_cost": round(spent.get(m.user_id, 0.0), 4)}
             for m in await ctx.db.members()
         ]
-        versions = await asyncio.to_thread(ctx.updater.backup_versions) if ctx.updater else []
         all_cycle, _ = await ctx.db.spend_all(cycle_start, backup=False)  # oylik kredit — asosiy Claude kaliti
         budget = ctx.settings.monthly_budget
         keys = ctx.claude.chain.snapshot()
@@ -721,21 +711,15 @@ class WebApp:
             "password_set": bool(await ctx.db.get_config(PASSWORD_KEY)),
             "members": members,
             "version": ctx.updater.version if ctx.updater else None,
-            "backups": [
-                {"version": version, "created_at": created.astimezone(self.tz).strftime("%Y-%m-%dT%H:%M:%S") if created else None}
-                for version, created in versions
-            ],
+            # v1.23: server holati qisqacha (to'lig'i /api/admin/server): ishlash vaqti, loglar, yangi versiya,
+            # qayta ishga tushirishni kutayotgan sozlamalar
+            "server": await server.brief(ctx),
             "budget": {"monthly": budget, "used_all": round(all_cycle, 4),
                        "percent": round(all_cycle / budget * 100, 1) if budget > 0 else None,
                        "economy_percent": ctx.settings.budget_economy_percent, "reset_day": ctx.settings.budget_reset_day,
                        "cycle_start": cycle_start.strftime("%Y-%m-%d")},
-            "backup_time": ctx.settings.backup_time,
-            "backup_label": (scheduler.schedule_label(ctx.settings.backup_time, ctx.settings.backup_day)
-                             if ctx.settings.backup_time else None),
             "owner_ids": sorted(ctx.settings.owner_ids),
             "default_model": label(ctx.settings.default_model),
-            "github_repo": ctx.github.repo if ctx.github is not None else None,
-            "update_check": bool(ctx.github is not None and ctx.settings.update_check),
             # v1.22: zaxira AI kalitlari — qisqa holat (to'lig'i /api/admin/ai)
             "ai": {
                 "backups": [row["title"] for row in keys if not row["main"]],
@@ -847,62 +831,6 @@ class WebApp:
         if not ok:
             return _error("Zaxira nusxa olinmadi — serverdagi loglarni tekshiring", 500, "failed")
         return _json({"ok": True, "message": "Zaxira nusxa chatga yuborildi."})
-
-    async def admin_restore(self, request: web.Request) -> web.Response:
-        uid: int = request[UID]
-        ctx = self.ctx
-        if ctx.updater is None:
-            return _error("Yangilash tizimi ulanmagan", 500, "failed")
-        try:
-            async with ctx.staging_lock:
-                staged = await asyncio.to_thread(ctx.updater.stage_restore)
-        except UpdateError as exc:
-            return _error(str(exc), 409, "nothing")
-        old = ctx.staged.pop(uid, None)
-        if old is not None and old.path != staged.path:
-            ctx.updater.discard(old)
-        ctx.staged[uid] = staged
-        try:
-            await self.bot.send_message(
-                chat_id=uid,
-                text=(
-                    f"↩️ Oldingi versiyaga qaytish: v{html.escape(staged.current_version)} → "
-                    f"<b>v{html.escape(staged.version)}</b>\nTasdiqlaysizmi? Bot 10–30 soniyaga qayta ishga tushadi."
-                ),
-                parse_mode=ParseMode.HTML, reply_markup=_confirm_keyboard(staged),
-            )
-        except TelegramAPIError as exc:
-            return _error(f"Chatga yozib bo'lmadi: {exc}", 502, "telegram")
-        return _json({"ok": True, "message": "Tasdiqlash so'rovi chatga yuborildi.", "version": staged.version})
-
-    async def admin_github(self, request: web.Request) -> web.Response:
-        """GitHub'dan yangilash: {"action": "check"} — faqat tekshiradi; aks holda yuklab, tasdiqni chatga yuboradi."""
-        uid: int = request[UID]
-        ctx = self.ctx
-        if ctx.github is None or ctx.updater is None:
-            return _error("GitHub'dan yangilash o'chiq (.env → GITHUB_REPO)", 409, "disabled")
-        body = await self._body(request)
-        if body.get("action") == "check":
-            return _json({"ok": True, "message": await github_check_text(ctx), "current": ctx.updater.version})
-        try:
-            staged = await stage_from_github(ctx, uid)
-        except UpdateCancelled:
-            return _error("Bekor qilindi. Joriy versiya o'zgarmadi.", 409, "cancelled")
-        except (GitHubError, UpdateError) as exc:
-            return _error(str(exc), 409, "github")
-        except Exception:
-            log.exception("GitHub'dan yangilanishni tayyorlashda xato")
-            return _error("GitHub'dan yangilanishni tayyorlab bo'lmadi — serverdagi loglarni tekshiring", 500, "failed")
-        try:
-            await self.bot.send_message(
-                chat_id=uid, text=update_summary(staged), parse_mode=ParseMode.HTML, reply_markup=_confirm_keyboard(staged)
-            )
-        except TelegramAPIError as exc:
-            return _error(f"Chatga yozib bo'lmadi: {exc}", 502, "telegram")
-        return _json({
-            "ok": True, "message": "Tasdiqlash so'rovi chatga yuborildi.", "version": staged.version,
-            "current": staged.current_version, "changed": len(staged.changed),
-        })
 
 
 async def start_webapp(ctx: AppContext, bot: Bot, host: str = "0.0.0.0", port: int | None = None) -> web.AppRunner:

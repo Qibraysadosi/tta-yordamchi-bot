@@ -31,7 +31,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 
-from . import aikeys, branding, export, links, media, rules, scheduler, tools, translit
+from . import aikeys, branding, envconf, export, links, media, rules, scheduler, server, tools, translit
 from .access import MIN_PASSWORD_LENGTH, AttemptLimiter, hash_password, verify_password
 from .claude import ClaudeError, ClaudeService, TurnResult
 from .config import Settings
@@ -105,6 +105,8 @@ OWNER_COMMANDS = COMMANDS + [
     BotCommand(command="solishtir", description="🔎 sertifikat.mehnat.uz ro'yxati bilan solishtirish"),
     BotCommand(command="qoidalar", description="📌 Ish qoidalari — hamma AI amal qiladi"),
     BotCommand(command="ai_kalit", description="🔑 AI kalitlari: zaxira OpenAI, Gemini, Claude"),
+    BotCommand(command="server", description="🖥 Server: holat, loglar, qayta ishga tushirish"),
+    BotCommand(command="sozlama", description="⚙️ Sozlamalar (.env): ko'rish va o'zgartirish"),
 ]
 UPDATE_WAIT_SECONDS = 15 * 60
 # Bot yuborgan, lekin suhbat tarixida yo'q xabarlar: ularga javob (reply) yozilsa, matni iqtibos qilinadi
@@ -208,6 +210,13 @@ ADMIN_HELP = (
     "yoki Gemini bilan ishlab ketadi — internet qidiruvi, PDF, rasm va fayl yaratish bilan; tuzalgach o'zi qaytadi. "
     "Kalitni shu chatga yuborasiz (xabar darhol o'chiriladi) yoki Mini App → Admin → AI kalitlari; "
     "«/ai_kalit sinov» — to'liq tekshiruv\n"
+    "🖥 /server — server holati: versiya, ishlash vaqti, baza va disk hajmi, zaxira, kuchga kirmagan sozlamalar; "
+    "/loglar — oxirgi ogohlantirish va xatolar («/loglar fayl» — to'liq fayl, kalit va tokenlar yopilgan); "
+    "/qayta_ishga — botni qayta ishga tushirish (10–30 soniya)\n"
+    "⚙️ /sozlama — serverdagi .env sozlamalari: «/sozlama» — ro'yxat, «/sozlama MAX_TOKENS 64000» — o'zgartirish, "
+    "«/sozlama NOM standart» — standartga qaytarish. Qiymat saqlashdan oldin tekshiriladi, kalit va token yozilgan "
+    "xabar darhol o'chiriladi; o'zgarish qayta ishga tushgach kuchga kiradi. Hammasi Mini App → Admin → Server va "
+    "Sozlamalar'da ham bor (yangilashni o'rnatish va oldingi versiyaga qaytish ham shu yerda tasdiqlanadi)\n"
     "💬 Hisobot savollari — chatda oddiy yozing: «bugun nechta qo'ng'iroq bo'ldi?», «5-noyabrda nechta lid "
     "tushdi?», «kechagi hisobotni yubor», «o'tgan hafta Excel'ini tashla», «qaysi kursdan lid ko'p?», «Malika "
     "vazifani bajardimi?» — AI hisobot ma'lumotidan javob beradi, hisobot va Excel'ni shu chatga yuboradi. Rahbarlar "
@@ -320,6 +329,11 @@ class AppContext:
     env_file: Path | None = None  # v1.22: .env joyi (zaxira AI kalitlari shu yerga yoziladi); None — standart joy
     ai_testing: bool = False  # AI kalitlari sinovi ketmoqda (bir vaqtda bitta)
     ai_lock: asyncio.Lock = field(default_factory=asyncio.Lock)  # kalit qo'shish / olib tashlash navbat bilan
+    # v1.23 — server boshqaruvi va .env sozlamalari (bot/server.py, bot/envconf.py)
+    logs: Any = None  # bot/logbuf.py LogBuffer: xotiradagi (va fayldagi) loglar; None — ulanmagan
+    environ: Any = None  # sozlamalar muhiti; None — os.environ (testda lug'at)
+    env_boot: dict[str, str] | None = None  # ishga tushgandagi sozlamalar holati: farq — «qayta ishga tushirishni kutmoqda»
+    restart_task: asyncio.Task | None = None  # fonda boshlangan qayta ishga tushirish
 
     def is_owner(self, user_id: int) -> bool:
         return user_id in self.settings.owner_ids
@@ -1382,19 +1396,27 @@ async def cmd_source(message: Message, ctx: AppContext) -> None:
     )
 
 
+async def stage_restore(ctx: AppContext, uid: int) -> StagedUpdate:
+    """Oxirgi zaxira versiyani tasdiq uchun tayyorlaydi (/qaytarish va Mini App); zaxira yo'q bo'lsa — UpdateError."""
+    if ctx.updater is None:
+        raise UpdateError("Yangilash tizimi ulanmagan.")
+    async with ctx.staging_lock:
+        staged = await asyncio.to_thread(ctx.updater.stage_restore)
+    old = ctx.staged.pop(uid, None)
+    if old is not None and old.path != staged.path:
+        ctx.updater.discard(old)
+    ctx.staged[uid] = staged
+    return staged
+
+
 async def cmd_restore(message: Message, ctx: AppContext) -> None:
     if not await _owner_only(message, ctx):
         return
     try:
-        async with ctx.staging_lock:
-            staged = await asyncio.to_thread(ctx.updater.stage_restore)
+        staged = await stage_restore(ctx, message.from_user.id)
     except UpdateError as exc:
         await message.answer(f"⚠️ {exc}")
         return
-    old = ctx.staged.pop(message.from_user.id, None)
-    if old is not None and old.path != staged.path:
-        ctx.updater.discard(old)
-    ctx.staged[message.from_user.id] = staged
     current = html.escape(staged.current_version)
     await message.answer(
         f"↩️ Oldingi versiyaga qaytish: v{current} → <b>v{html.escape(staged.version)}</b>\n"
@@ -1428,13 +1450,14 @@ async def cb_update(callback: CallbackQuery, ctx: AppContext) -> None:
             with contextlib.suppress(TelegramBadRequest):
                 await message.edit_text("❌ Bekor qilindi. Joriy versiya o'zgarmadi.")
         return
-    if any(not task.done() for task in ctx.active.values()):
+    try:
+        await server.install(ctx, uid, stage_id)  # Mini App ham shu yo'ldan o'rnatadi
+    except server.BotBusy:
         await callback.answer("Hozir javob yozilmoqda — tugagach qayta bosing.", show_alert=True)
         return
-    ctx.staged.pop(uid, None)
-    try:
-        async with ctx.staging_lock:  # boshqa arxiv ochilayotganda staging papkasi o'chib ketmasin
-            await asyncio.to_thread(ctx.updater.apply, staged, chat_id=uid)
+    except server.UpdateStale:
+        await callback.answer("Bu so'rov eskirgan. Qaytadan: /yangilash", show_alert=True)
+        return
     except Exception as exc:  # noqa: BLE001 — har qanday xatoni egasiga ko'rsatamiz
         log.exception("Yangilanishni o'rnatib bo'lmadi")
         await callback.answer()
@@ -1451,6 +1474,182 @@ async def cb_update(callback: CallbackQuery, ctx: AppContext) -> None:
             )
     await ctx.request_restart()
 
+
+# ------------------------------------------------------------------ server boshqaruvi va .env sozlamalari (v1.23)
+
+LOG_FILE_WORDS = ("fayl", "file", "txt")
+LOG_ALL_WORDS = ("hammasi", "barchasi", "all")
+LOG_ERROR_WORDS = ("xato", "xatolar", "error", "errors")
+
+
+def server_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🔄 Qayta ishga tushirish", callback_data="sv:restart"),
+         InlineKeyboardButton(text="📜 Loglar", callback_data="sv:logs")],
+        [InlineKeyboardButton(text="⚙️ Sozlamalar", callback_data="sv:env")],
+    ])
+
+
+def restart_keyboard(force: bool = False) -> InlineKeyboardMarkup:
+    yes = (InlineKeyboardButton(text="⚠️ Baribir qayta ishga tushirish", callback_data="sv:restart:force") if force
+           else InlineKeyboardButton(text="✅ Ha, qayta ishga tushirish", callback_data="sv:restart:yes"))
+    return InlineKeyboardMarkup(inline_keyboard=[[yes], [InlineKeyboardButton(text="❌ Bekor", callback_data="sv:restart:no")]])
+
+
+def restart_question(ctx: AppContext) -> tuple[str, InlineKeyboardMarkup]:
+    names, active = envconf.pending(ctx), server.busy(ctx)
+    text = ("🔄 <b>Botni qayta ishga tushiraymi?</b>\n10–30 soniya javob bermaydi; suhbatlar, fayllar va sozlamalar "
+            "saqlanadi.")
+    if names:
+        text += f"\n⚙️ Kuchga kiradigan sozlamalar: {html.escape(', '.join(names))}"
+    if active:
+        text += f"\n⚠️ Hozir {active} ta javob yozilmoqda — ular to'xtatiladi."
+    return text, restart_keyboard(force=bool(active))
+
+
+async def cmd_server(message: Message, ctx: AppContext) -> None:
+    """/server — server holati va boshqaruv tugmalari."""
+    if not await _owner_only(message, ctx):
+        return
+    await message.answer(server.status_text(await server.status(ctx)), parse_mode=ParseMode.HTML,
+                         reply_markup=server_keyboard())
+
+
+async def cmd_restart(message: Message, ctx: AppContext) -> None:
+    """/qayta_ishga — botni qayta ishga tushirish (tasdiq bilan)."""
+    if not await _owner_only(message, ctx):
+        return
+    text, keyboard = restart_question(ctx)
+    await message.answer(text, parse_mode=ParseMode.HTML, reply_markup=keyboard)
+
+
+async def send_log_file(bot: Bot, ctx: AppContext, chat_id: int) -> bool:
+    """Butun log buferini matn fayl qilib yuboradi (Mini App ham shuni chaqiradi)."""
+    built = server.logs_file(ctx)
+    if built is None:
+        await bot.send_message(chat_id, "📜 Loglar bo'sh.")
+        return False
+    data, name = built
+    await bot.send_document(chat_id, BufferedInputFile(data, filename=name),
+                            caption="📜 Bot loglari — kalit va tokenlar yopilgan.")
+    return True
+
+
+def _logs_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="📄 To'liq fayl", callback_data="sv:logfile")]])
+
+
+async def cmd_logs(message: Message, command: CommandObject, bot: Bot, ctx: AppContext) -> None:
+    """/loglar — oxirgi ogohlantirish va xatolar; «hammasi» — hamma yozuvlar; «xato» — faqat xatolar; «fayl» — fayl."""
+    if not await _owner_only(message, ctx):
+        return
+    word = _keyword(command.args or "")
+    if word in LOG_FILE_WORDS:
+        await send_log_file(bot, ctx, message.chat.id)
+        return
+    level = "all" if word in LOG_ALL_WORDS else "error" if word in LOG_ERROR_WORDS else "warn"
+    await message.answer(server.logs_text(ctx, level), parse_mode=ParseMode.HTML, reply_markup=_logs_keyboard())
+
+
+def _env_restart_keyboard(ctx: AppContext) -> InlineKeyboardMarkup | None:
+    if not envconf.pending(ctx):
+        return None
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🔄 Qayta ishga tushirish", callback_data="sv:restart")]])
+
+
+async def cmd_env(message: Message, command: CommandObject, ctx: AppContext) -> None:
+    """/sozlama — .env sozlamalari: ro'yxat; «NOM» — batafsil; «NOM qiymat» — o'zgartirish; «NOM standart» — standartga."""
+    if not await _owner_only(message, ctx):
+        return
+    args = (command.args or "").strip()
+    if not args:
+        parts = split_message(envconf.summary_text(ctx))
+        for index, part in enumerate(parts):
+            keyboard = _env_restart_keyboard(ctx) if index == len(parts) - 1 else None
+            await message.answer(part, parse_mode=ParseMode.HTML, reply_markup=keyboard)
+        return
+    head = args.split(maxsplit=1)[0]
+    name, _, value = args.partition("=") if "=" in head else args.partition(" ")  # «NOM=qiymat» ham bo'ladi
+    item, value = envconf.find(name), value.strip()
+    if item is None:
+        hidden = bool(value) and bool(KEY_SHAPE.match(value))  # nomi xato yozilgan kalit ham chatda qolmasin
+        if hidden:
+            with contextlib.suppress(AiogramError):
+                await message.delete()
+        await message.answer("Bunday sozlama yo'q — ro'yxat: /sozlama" + ("\nXavfsizlik uchun xabaringizni o'chirdim." if hidden else ""))
+        return
+    if not value:
+        await message.answer(envconf.field_text(ctx, item), parse_mode=ParseMode.HTML)
+        return
+    removed = ""
+    if item.secret:
+        with contextlib.suppress(AiogramError):
+            await message.delete()  # kalit yoki token chatda ochiq qolmasin
+        removed = "\nXavfsizlik uchun xabaringizni o'chirdim."
+    if _keyword(value) in envconf.RESET_WORDS:
+        value = ""
+    result = await envconf.save(ctx, {item.name: value}, uid=message.from_user.id, origin=envconf.CHAT)
+    esc = envconf.esc
+    if not result.ok:
+        await message.answer(f"⚠️ {esc(result.message)}{removed}", parse_mode=ParseMode.HTML)
+        return
+    if not result.changed:
+        await message.answer(f"ℹ️ O'zgarish yo'q — qiymat shunday edi.{removed}")
+        return
+    environ = envconf.environ_of(ctx)
+    shown = envconf.display(item, envconf.raw(environ, item.name) if item.secret else envconf.effective(item, environ))
+    lines = [f"✅ <b>{esc(item.title)}</b> (<code>{item.name}</code>): {esc(shown)}"]
+    lines += [f"⚠️ {esc(warning)}" for warning in result.warnings]
+    if item.name in envconf.pending(ctx):
+        lines.append("⟳ Kuchga kirishi uchun botni qayta ishga tushiring: /qayta_ishga")
+    await message.answer("\n".join(lines) + removed, parse_mode=ParseMode.HTML, reply_markup=_env_restart_keyboard(ctx))
+
+
+async def cb_server(callback: CallbackQuery, bot: Bot, ctx: AppContext) -> None:
+    """sv:restart → sv:restart:yes | force | no — qayta ishga tushirish; sv:logs, sv:logfile — loglar; sv:env — sozlamalar."""
+    uid = callback.from_user.id
+    if not ctx.is_owner(uid):
+        await callback.answer("⛔ Ruxsat yo'q")
+        return
+    _, action, choice = ((callback.data or "") + "::").split(":", 2)
+    choice = choice.strip(":")
+    message = callback.message if isinstance(callback.message, Message) else None
+    chat_id = message.chat.id if message is not None else uid
+    if action == "logs":
+        await callback.answer()
+        await bot.send_message(chat_id, server.logs_text(ctx), parse_mode=ParseMode.HTML, reply_markup=_logs_keyboard())
+    elif action == "logfile":
+        await callback.answer("Yuborilmoqda…")
+        await send_log_file(bot, ctx, chat_id)
+    elif action == "env":
+        await callback.answer()
+        for part in split_message(envconf.summary_text(ctx)):
+            await bot.send_message(chat_id, part, parse_mode=ParseMode.HTML)
+    elif action == "restart" and not choice:
+        await callback.answer()
+        text, keyboard = restart_question(ctx)
+        await bot.send_message(chat_id, text, parse_mode=ParseMode.HTML, reply_markup=keyboard)
+    elif action == "restart" and choice == "no":
+        await callback.answer("Bekor qilindi")
+        if message is not None:
+            with contextlib.suppress(TelegramBadRequest):
+                await message.edit_text("❌ Bekor qilindi — bot ishlab turibdi.")
+    elif action == "restart" and choice in ("yes", "force"):
+        outcome = await server.restart(ctx, uid, force=choice == "force")
+        if not outcome.ok:
+            await callback.answer(outcome.text, show_alert=True)
+            if outcome.code == "busy" and message is not None:  # javob yozilmoqda — «baribir» tugmasi taklif qilinadi
+                text, keyboard = restart_question(ctx)
+                with contextlib.suppress(TelegramBadRequest):
+                    await message.edit_text(text, parse_mode=ParseMode.HTML, reply_markup=keyboard)
+            return
+        await callback.answer("Qayta ishga tushmoqda…")
+        if message is not None:
+            with contextlib.suppress(TelegramBadRequest):
+                await message.edit_text("♻️ Bot qayta ishga tushmoqda… Tayyor bo'lgach yozaman (10–30 soniya).")
+    else:
+        await callback.answer()
 
 
 # ------------------------------------------------------------------ rejim, tarix, shablon, yozuv, tugmalar
@@ -2540,6 +2739,10 @@ def build_router() -> Router:
     router.message.register(cmd_rules, Command("qoidalar", "rules"))
     router.message.register(cmd_ai_keys, Command("ai_kalit", "aikalit", "ai_key", "aikey"))
     router.message.register(cmd_source, Command("kod", "source"))
+    router.message.register(cmd_server, Command("server", "holat", "status"))
+    router.message.register(cmd_logs, Command("loglar", "log", "logs"))
+    router.message.register(cmd_env, Command("sozlama", "sozlamalar", "settings", "env"))
+    router.message.register(cmd_restart, Command("qayta_ishga", "qaytaishga", "restart", "reboot"))
     router.message.register(on_unknown_command, F.text.regexp(COMMAND_LIKE))
     router.message.register(on_attachment, F.photo | F.document)
     router.message.register(on_unsupported, F.voice | F.audio | F.video | F.video_note | F.sticker)
@@ -2558,5 +2761,6 @@ def build_router() -> Router:
     router.callback_query.register(cb_rule, F.data.startswith("rule:"))
     router.callback_query.register(cb_ai_keys, F.data.startswith("ak:"))
     router.callback_query.register(cb_update, F.data.startswith("up:"))
+    router.callback_query.register(cb_server, F.data.startswith("sv:"))
     router.callback_query.register(cb_github, F.data.in_({CALLBACK_GITHUB_INSTALL, CALLBACK_GITHUB_CHECK}))
     return router

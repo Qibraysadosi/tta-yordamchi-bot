@@ -1,8 +1,9 @@
 """Mini App ekranlarining skrinshotlari: haqiqiy server + soxta Telegram WebApp obyekti (Playwright).
 
 Ishlatish: pip install playwright && playwright install chromium; python scripts/miniapp_shots.py [chiqish papkasi]
-Natija: docs/screens/{light,dark}-<ekran>.png, overview-{light,dark}.png (AI bo'limi) va
-overview-report-{light,dark}.png (bo'lim tanlovi + Hisobotlar bo'limi)"""
+Natija: docs/screens/{light,dark}-<ekran>.png, overview-{light,dark}.png (AI bo'limi),
+overview-report-{light,dark}.png (bo'lim tanlovi + Hisobotlar bo'limi) va overview-admin-{light,dark}.png
+(Admin → Server, Loglar, Sozlamalar — v1.23)"""
 from __future__ import annotations
 
 import asyncio
@@ -145,6 +146,47 @@ async def seed(env: Env, store: FileStore) -> None:
         await db.log_usage(OWNER, "x", Usage({"input": 9000, "output": 1200}, model="gpt-6.2-sol", provider=openai.tag), cost)
 
 
+async def seed_admin(env: Env, tmp: Path) -> None:
+    """v1.23 — Admin → Server, Loglar, Sozlamalar: soxta .env (qiymatlar o'ylab topilgan), loglar buferi."""
+    import logging
+    from zoneinfo import ZoneInfo
+
+    from bot import envconf, envfile, logbuf
+
+    env_file = tmp / ".env"
+    env_file.write_text(
+        "TELEGRAM_BOT_TOKEN=123456:TESTTOKEN\nANTHROPIC_API_KEY=" + "sk-ant-" + "a" * 30 + "Kp3w" + f"\nOWNER_IDS={OWNER}\n"
+        "DEFAULT_MODEL=auto\nMONTHLY_BUDGET=100\nBUDGET_ECONOMY_PERCENT=85\nADVICE_EFFORT=medium\n"
+        "META_ACCESS_TOKEN=" + "EAAG" + "m" * 40 + "x9Tz" + "\nMETA_AD_ACCOUNT_ID=act_1234567890\n"
+        "INSTABOT_URL=https://bepulkurs.uz/instabot\nINSTABOT_KEY=" + "k" * 28 + "b7Qe" + "\n"
+        "WEBAPP_URL=https://bepulkurs.uz/yordamchi/\nGITHUB_REPO=Qibraysadosi/tta-yordamchi-bot\n", encoding="utf-8")
+    env.ctx.env_file = env_file
+    env.ctx.environ = dict(envfile.read(env_file))
+    env.ctx.env_boot = envconf.snapshot(env.ctx.environ)
+    logs = logbuf.LogBuffer()
+    logs.tz = ZoneInfo("Asia/Tashkent")
+    now = time.time()
+    samples = [
+        (-9000, logging.WARNING, "bot.reports.ads", "Meta Ads: so'rov chegarasi — 60 soniyadan keyin qayta uriniladi", True),
+        (-8700, logging.INFO, "bot.handlers", "Qayta ishga tushirish so'raldi (213370688): MAX_TOKENS", True),
+        (-8640, logging.INFO, "bot", "Bot ishga tushdi: @TTA_yordamchi_bot · v1.5.0 · standart model: Avto · egalari: 213370688", False),
+        (-8639, logging.INFO, "bot", "Zaxira AI: OpenAI …7Q2k, Gemini …Mx4d", False),
+        (-7200, logging.INFO, "bot.reports.service", "Kunlik hisobot yuborildi: 2 ta guruh, 26 ta lid", False),
+        (-5400, logging.WARNING, "bot.providers", "Claude (asosiy) javob bermadi: server band (529) — OpenAI …7Q2k ga o'tildi", False),
+        (-5330, logging.INFO, "bot.providers", "Claude (asosiy) yana ishlayapti — bot unga qaytdi", False),
+        (-2400, logging.ERROR, "bot.reports.vouchers",
+         "Vaucher rasmini o'qishda xato\nTraceback (most recent call last):\n  File \"/app/bot/reports/vouchers.py\", line 412, in _read\n"
+         "    data = json.loads(text)\njson.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)", False),
+        (-900, logging.WARNING, "bot.links", "Havolani o'qib bo'lmadi (403): https://example.uz/yangilik/1284", False),
+        (-120, logging.INFO, "bot.scheduler", "GitHub tekshiruvi: yangi versiya yo'q (v1.5.0)", False),
+    ]
+    for offset, level, name, text, old in samples:
+        logs._add(now + offset, level, name, text, old)
+    env.ctx.logs = logs
+    from bot.github import GitHubClient
+    env.ctx.github = GitHubClient("Qibraysadosi/tta-yordamchi-bot", None, "main")  # so'rov yuborilmaydi — faqat ko'rinish
+
+
 async def seed_reports(env: Env) -> None:
     """Hisobotlar bo'limi: lidlar va rahbarlar guruhi, operatorlar, bir kunlik lidlar, reaksiyalar, tahlil qilingan izohlar."""
     from bot.reports.store import iso
@@ -252,6 +294,7 @@ async def main() -> None:
     store = FileStore(env.db, tmp / "data" / "files", 50 * 1024 * 1024)
     env.ctx.files = store
     await seed(env, store)
+    await seed_admin(env, tmp)
     await seed_reports(env)
     webapp = WebApp(env.ctx, env.bot)
     runner = web.AppRunner(webapp.app)
@@ -309,6 +352,39 @@ async def main() -> None:
             await page.wait_for_timeout(350)
             await page.screenshot(path=str(OUT / f"{scheme}-sheet-ai-add.png"))
             main.down_until, main.down_kind, main.down_short = 0.0, "", ""
+            # v1.23 — Admin → Server, Loglar, Sozlamalar
+            for name, route_hash in ADMIN_SCREENS:
+                print(scheme, name, flush=True)
+                await page.goto(base + "#admin")
+                await page.goto(base + route_hash, timeout=15000)
+                await page.wait_for_timeout(500)
+                await page.wait_for_function("!document.querySelector('.skeleton')", timeout=5000)
+                await page.wait_for_timeout(250)
+                await page.screenshot(path=str(OUT / f"{scheme}-{name}.png"))
+            await page.click("[data-action='env-edit'][data-name='DEFAULT_MODEL']")  # sozlamani tahrirlash oynasi
+            await page.wait_for_timeout(350)
+            await page.screenshot(path=str(OUT / f"{scheme}-sheet-env.png"))
+            env.ctx.environ["MAX_TOKENS"] = "64000"  # saqlangan, lekin kuchga kirmagan sozlama
+            await page.goto(base + "#admin")
+            await page.goto(base + "#admin/env", timeout=15000)
+            await page.wait_for_function("!document.querySelector('.skeleton')", timeout=5000)
+            await page.wait_for_timeout(250)
+            await page.screenshot(path=str(OUT / f"{scheme}-admin-env.png"))
+            env.ctx.environ.pop("MAX_TOKENS")
+            # yangilanishni ilovada tasdiqlash
+            from test_admin import release_zip
+            notes = ("v1.6.0 — Mini App'da server boshqaruvi\n• Server: holat, loglar, qayta ishga tushirish\n"
+                     "• Sozlamalar: .env qiymatlari ilovadan\n• Yangilanish shu yerda tasdiqlanadi")
+            staged = env.ctx.updater.stage(release_zip(env.app_dir, "1.6.0", marker="shots", extra={"UPDATE_NOTES.md": notes}))
+            staged.source = "GitHub: main tarmog'i (v1.6.0)"
+            env.ctx.staged[OWNER] = staged
+            await page.goto(base + "#admin")
+            await page.goto(base + "#admin/server", timeout=15000)
+            await page.wait_for_function("!document.querySelector('.skeleton')", timeout=5000)
+            await page.click("[data-action='srv-staged']")
+            await page.wait_for_timeout(350)
+            await page.screenshot(path=str(OUT / f"{scheme}-sheet-update.png"))
+            env.ctx.updater.discard(env.ctx.staged.pop(OWNER))
             # Hisobotlar bo'limi: tanlov ekrani hash'siz ochilishda chiqadi
             await page.goto(base, timeout=15000)
             for name, route_hash in REPORT_SCREENS:
@@ -340,6 +416,7 @@ async def main() -> None:
     await env.close()
     compose_overview(AI_NAMES, "overview")
     compose_overview(REPORT_NAMES, "overview-report")
+    compose_overview(ADMIN_NAMES, "overview-admin")
     print("saved to", OUT)
 
 
@@ -348,6 +425,11 @@ REPORT_SCREENS = [("choose", None), ("r-today", "#r-today"), ("r-tasks", "#r-tas
 AI_NAMES = [("home", "Bosh sahifa"), ("sheet-model", "Model tanlash"), ("history", "Tarix"), ("conversation", "Suhbat"),
             ("files", "Fayllar"), ("stats", "Xarajat"), ("admin", "Admin panel"), ("admin-ai", "AI kalitlari"),
             ("admin-ai-down", "AI · zaxirada"), ("sheet-ai-key", "AI · kalit"), ("sheet-ai-add", "AI · qo'shish")]
+ADMIN_SCREENS = [("admin-server", "#admin/server"), ("admin-logs", "#admin/logs"), ("admin-env-meta", "#admin/env-meta"),
+                 ("admin-env-models", "#admin/env-models")]
+ADMIN_NAMES = [("admin", "Admin panel"), ("admin-server", "Server"), ("sheet-update", "Yangilanish tasdig'i"),
+               ("admin-logs", "Loglar"), ("admin-env", "Sozlamalar"), ("admin-env-models", "Sozlamalar · modellar"),
+               ("sheet-env", "Sozlama · tahrir"), ("admin-env-meta", "Sozlamalar · Meta Ads")]
 REPORT_NAMES = [("choose", "Bo'lim tanlovi"), ("r-today", "Hisobot · Bugun"), ("r-tasks", "Vazifalar"), ("r-ops", "Operatorlar"),
                 ("sheet-operator", "Operator · admin"), ("r-arch", "Arxiv"), ("sheet-period", "Arxiv · hafta"),
                 ("r-set", "Sozlamalar")]

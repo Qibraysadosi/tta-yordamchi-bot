@@ -335,6 +335,54 @@ async def main() -> None:
         assert "claude-telegram-bot/launcher.py" in names and not any("data/" in n for n in names)
         step("/kod: joriy kod .zip qilib yuborildi (data/ va .env siz)")
 
+        # v1.23: sozlamani chatdan o'zgartirish → qayta ishga tushirish → yangi qiymat kuchga kiradi
+        env_file = app_dir / ".env"
+        tg.text("/server")
+        await tg.wait_text("🖥 <b>Server</b>")
+        tg.text("/sozlama MAX_TOKENS 5")
+        await tg.wait_text("MAX_TOKENS: 1024…128000 oralig'ida bo'lsin")
+        assert not env_file.exists()
+        tg.text("/sozlama MAX_TOKENS 64000")
+        await tg.wait_text("(<code>MAX_TOKENS</code>): 64000 token")
+        assert env_file.read_text() == "MAX_TOKENS=64000\n" and (env_file.stat().st_mode & 0o777) == 0o600
+        tg.text("/qayta_ishga")
+        ask = await tg.wait_text("Botni qayta ishga tushiraymi?")
+        assert "Kuchga kiradigan sozlamalar: MAX_TOKENS" in ask["text"]
+        tg.press("sv:restart:yes", int(ask["message_id"]))
+        await tg.wait_text("♻️ Bot qayta ishga tushmoqda")
+        ready = await tg.wait_text("✅ Bot qayta ishga tushdi · v1.1.0")
+        assert "Kuchga kirgan sozlamalar: MAX_TOKENS" in ready["text"]
+        tg.text("/sozlama MAX_TOKENS")
+        detail = await tg.wait_text("Hozir: <b>64000 token</b>")
+        assert "⟳" not in detail["text"]
+        step("/sozlama → /qayta_ishga: .env ga yozildi, bot qayta ishga tushdi, sozlama kuchga kirdi, «tayyor» xabari keldi")
+
+        # bot yozgan sozlamadan keyin .env buzuq chiqsa — oldingi (ishlab turgan) .env o'zi tiklanadi
+        tg.text("/sozlama SEARCH_CITY Samarqand")
+        await tg.wait_text("(<code>SEARCH_CITY</code>): Samarqand")
+        env_file.write_text(env_file.read_text() + "BUDGET_RESET_DAY=99\n")
+        tg.text("/restart")
+        ask = await tg.wait_text("Botni qayta ishga tushiraymi?")
+        tg.press("sv:restart:yes", int(ask["message_id"]))
+        recovered = await tg.wait_text("oldingi sozlamalar (.env) tiklandi", timeout=60)
+        assert "O'zgartirilgan edi: SEARCH_CITY" in recovered["text"] and "BUDGET_RESET_DAY" in recovered["text"]
+        await tg.wait_text("✅ Bot qayta ishga tushdi")
+        assert env_file.read_text() == "MAX_TOKENS=64000\n"
+        tg.text("/sozlama SEARCH_CITY")
+        await tg.wait_text("Hozir: <b>Tashkent</b>")
+        step("buzuq .env: bot ishga tushmadi → oldingi .env tiklandi → bot ishlayapti, egasiga sababi yozildi")
+
+        tg.text("/loglar hammasi")
+        await tg.wait_text("📜 <b>Loglar</b>")
+        tg.text("/loglar fayl")
+        await tg.wait(lambda m, p: m == "sendDocument" and "Bot loglari" in p.get("caption", ""), "log fayli")
+        log_name = next(name for name in tg.files if name.startswith("sent-bot-log-"))
+        log_text = tg.files[log_name].decode("utf-8")
+        assert "Bot ishga tushdi: @tta_test_bot" in log_text and "bot qayta ishga tushdi" in log_text  # oldingi ishga tushirish ham
+        assert TOKEN not in log_text and TOKEN.split(":")[1] not in log_text
+        assert (app_dir / "data" / "logs" / "bot.log").exists()
+        step("/loglar: oxirgi yozuvlar va to'liq fayl (oldingi ishga tushirish bilan, tokensiz)")
+
         proc.send_signal(signal.SIGTERM)
         code = await asyncio.wait_for(proc.wait(), 20)
         assert code == 0, code

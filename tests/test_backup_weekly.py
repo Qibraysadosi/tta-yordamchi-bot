@@ -77,8 +77,8 @@ def test_owner_sees_weekly_schedule(tmp_path):
         try:
             text = await handlers.admin_panel_text(app.env.ctx)
             assert "/zaxira — bazaning zaxira nusxasini hozir olish (har dushanba 03:30 da avtomatik ham keladi)" in text
-            admin = await app.get("/api/admin")
-            assert admin["backup_label"] == "har dushanba 03:30 da"
+            status = await app.get("/api/admin/server")  # v1.23: zaxira jadvali — Server ekranida
+            assert status["backup"] == {"time": "03:30", "label": "har dushanba 03:30 da", "last": None}
         finally:
             await app.close()
     run(go())

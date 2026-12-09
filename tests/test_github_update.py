@@ -496,41 +496,71 @@ def test_miniapp_admin_github(tmp_path):
         asset = release_zip(env.app_dir, "1.2.0", marker="web12")
         gh = FakeGitHub(release=release_json("1.2.0", asset="claude-telegram-bot-v1.2.0.zip", size=len(asset)), asset=asset)
         try:
-            assert (await app.get("/api/admin"))["github_repo"] is None
-            err = await app.post("/api/admin/github", {}, status=409)
-            assert "o'chiq" in err["message"]
+            assert (await app.get("/api/admin/server"))["github"] is None
+            err = await app.post("/api/admin/update/stage", {"source": "github"}, status=409)
+            assert err["error"] == "disabled" and "o'chiq" in err["message"]
+            await app.post("/api/admin/update/check", status=409)
 
             env.ctx.github = gh.client()
-            admin = await app.get("/api/admin")
-            assert admin["github_repo"] == REPO and admin["update_check"] is False
-            check = await app.post("/api/admin/github", {"action": "check"})
-            assert check["message"].startswith("🆕 Yangi versiya bor: v1.2.0") and check["current"] == "1.1.0"
+            assert (await app.get("/api/admin/server"))["github"] == {
+                "repo": REPO, "branch": "main", "check": False, "newer": None}
+            check = await app.post("/api/admin/update/check")
+            assert (check["current"], check["latest"], check["newer"], check["same"]) == ("1.1.0", "1.2.0", True, False)
+            assert check["label"].startswith("GitHub Release v1.2.0")
 
+            # v1.23: yuklab tekshiriladi va ilovaning o'zida tasdiqlanadi — chatga tasdiq so'rovi ketmaydi
             env.session.clear()
-            res = await app.post("/api/admin/github", {})
-            assert (res["version"], res["current"], res["changed"]) == ("1.2.0", "1.1.0", 2)
-            confirm = env.session.of("SendMessage")[-1]
-            assert confirm.chat_id == OWNER and "v1.1.0 → <b>v1.2.0</b>" in confirm.text and "Manba: GitHub Release v1.2.0" in confirm.text
-            assert confirm.reply_markup.inline_keyboard[0][0].callback_data.startswith("up:ok:")
+            staged = (await app.post("/api/admin/update/stage", {"source": "github"}))["staged"]
+            assert (staged["version"], staged["current"], staged["changed_total"]) == ("1.2.0", "1.1.0", 2)
+            assert staged["source"].startswith("GitHub Release v1.2.0") and not staged["restore"] and not staged["older"]
+            assert sorted(staged["changed"]) == ["VERSION", "bot/models.py"] and not env.session.of("SendMessage")
             assert env.ctx.staged[OWNER].version == "1.2.0"
 
             gh.rate_limited = True
-            err = await app.post("/api/admin/github", {}, status=409)
+            err = await app.post("/api/admin/update/stage", {"source": "github"}, status=409)
             assert "chegarasi" in err["message"]
+            err = await app.post("/api/admin/update/check", status=409)
+            assert err["error"] == "github" and "chegarasi" in err["message"]
             gh.rate_limited = False
 
             bad = release_zip(env.app_dir, "1.3.0", extra={"bot/broken.py": "def x(:\n"})
             gh.release, gh.asset = release_json("1.3.0", asset="claude-telegram-bot-v1.3.0.zip", size=len(bad)), bad
-            err = await app.post("/api/admin/github", {}, status=409)
+            err = await app.post("/api/admin/update/stage", {"source": "github"}, status=409)
             assert "Sintaksis xatosi: bot/broken.py" in err["message"]
             env.ctx.github_busy.add(OWNER)
-            err = await app.post("/api/admin/github", {}, status=409)
+            err = await app.post("/api/admin/update/stage", {"source": "github"}, status=409)
             assert "davom etmoqda" in err["message"]
             env.ctx.github_busy.clear()
+            await app.post("/api/admin/update/stage", {"source": "boshqa"}, status=400)
 
-            await app.post("/api/admin/github", {}, user_id=777, status=403)
+            # tasdiq: javob yozilayotgan bo'lsa — kutadi; bekor qilinsa — tayyorlov o'chadi
+            assert env.ctx.staged[OWNER].id == staged["id"]  # muvaffaqiyatsiz urinishlar tayyor yangilanishni o'chirmaydi
+            writing = asyncio.create_task(asyncio.sleep(30))
+            env.ctx.active[OWNER] = writing
+            err = await app.post("/api/admin/update/apply", {"id": staged["id"]}, status=409)
+            assert err["error"] == "busy" and env.ctx.updater.version == "1.1.0"
+            writing.cancel()
+            env.ctx.active.pop(OWNER)
+            await app.post("/api/admin/update/cancel", {"id": staged["id"]})
+            assert OWNER not in env.ctx.staged and not env.ctx.staged
+            err = await app.post("/api/admin/update/apply", {"id": staged["id"]}, status=409)
+            assert err["error"] == "stale"
+
+            gh.release, gh.asset = release_json("1.2.0", asset="claude-telegram-bot-v1.2.0.zip", size=len(asset)), asset
+            staged = (await app.post("/api/admin/update/stage", {"source": "github"}))["staged"]
+            done = await app.post("/api/admin/update/apply", {"id": staged["id"]})
+            assert done["version"] == "1.2.0" and not done["restore"] and "v1.2.0 o'rnatildi" in done["message"]
+            await env.ctx.restart_task
+            assert env.ctx.restart_requested and env.ctx.updater.version == "1.2.0"
+            await bot_app.announce_update(env.bot, env.ctx)  # qayta ishga tushgach natija chatga yoziladi
+            assert env.session.of("SendMessage")[-1].text.startswith("✅ Bot yangilandi: v1.1.0 → v1.2.0")
+
+            for path, body in (("/api/admin/update/stage", {"source": "github"}), ("/api/admin/update/apply", {"id": "x"}),
+                               ("/api/admin/update/check", {}), ("/api/admin/restart", {})):
+                await app.post(path, body, user_id=777, status=403)
             await env.db.add_member(MEMBER, "A'zo", None)  # parol bilan kirgan a'zo — admin emas
-            await app.post("/api/admin/github", {}, user_id=MEMBER, status=403)
+            await app.post("/api/admin/update/stage", {"source": "github"}, user_id=MEMBER, status=403)
+            await app.get("/api/admin/server", user_id=MEMBER, status=403)
         finally:
             await app.close()
     run(go())

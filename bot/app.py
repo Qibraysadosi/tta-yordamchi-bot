@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import importlib.util
 import logging
+import os
 from pathlib import Path
 
 from aiogram import Bot, Dispatcher
@@ -18,9 +18,10 @@ from aiogram.exceptions import (
 )
 from aiogram.types import BotCommandScopeChat, MenuButtonDefault, MenuButtonWebApp, User, WebAppInfo
 
-from . import aikeys, branding, envfile, reports, scheduler, webapp
+from . import aikeys, branding, envconf, envfile, logbuf, reports, scheduler, server, webapp
 from .claude import ClaudeService
 from .config import ConfigError, Settings, load_settings
+from .config import data_dir as env_data_dir
 from .db import Database
 from .filestore import FileStore
 from .github import GitHubClient
@@ -28,6 +29,7 @@ from .handlers import COMMANDS, OWNER_COMMANDS, AccessMiddleware, AppContext, bu
 from .models import label
 from .prompt import PromptLoader
 from .rules import RuleBook
+from .server import missing_libraries
 from .updater import UpdateManager
 
 UPDATE_CHECK_DEFAULT_TIME = "03:30"  # BACKUP_TIME o'chiq bo'lsa, GitHub tekshiruvi shu vaqtda
@@ -36,13 +38,6 @@ CONNECT_ATTEMPTS = 10
 log = logging.getLogger("bot")
 
 APP_DIR = Path(__file__).resolve().parent.parent  # /app: bot/, prompts/, VERSION, launcher.py
-
-# Fayl yaratish vositalari uchun kutubxonalar (modul nomi → pip paketi); yo'qligi botni to'xtatmaydi
-OPTIONAL_LIBRARIES = {"fpdf": "fpdf2", "pptx": "python-pptx", "pypdf": "pypdf", "matplotlib": "matplotlib"}
-
-
-def missing_libraries() -> list[str]:
-    return [package for module, package in OPTIONAL_LIBRARIES.items() if importlib.util.find_spec(module) is None]
 
 
 def build_dispatcher(ctx: AppContext) -> Dispatcher:
@@ -164,6 +159,38 @@ async def announce_update(bot: Bot, ctx: AppContext) -> None:
             await bot.send_message(chat_id=chat_id, text=text)
 
 
+async def send_notes(bot: Bot, ctx: AppContext, notes: list[envconf.Note]) -> None:
+    """Ishga tushgandan keyingi xabarlar (v1.23): «bot qayta ishga tushdi», «xato sozlamadan qaytildi» — so'ragan
+    egaga, u noma'lum bo'lsa hamma egaga. Oddiy matn: xato matni HTML'ni buzmasin."""
+    for note in notes:
+        targets = [note.chat_id] if note.chat_id else sorted(ctx.settings.owner_ids)
+        for chat_id in targets:
+            with contextlib.suppress(TelegramAPIError):
+                await bot.send_message(chat_id=chat_id, text=note.text)
+
+
+def load_checked_settings() -> tuple[Settings, list[envconf.Note]]:
+    """.env ni qayta o'qib (fayl ustun), sozlamalarni tekshiradi. Bot o'zi yozgan sozlama (Mini App, /sozlama) bilan
+    ishga tushib bo'lmasa — oldingi .env tiklanadi va egasiga yoziladigan xabar qaytadi (v1.23)."""
+    before = dict(os.environ)
+    refreshed = envfile.load()
+    if refreshed:
+        log.info(".env dan yangilangan sozlamalar: %s ta", len(refreshed))
+    try:
+        settings = load_settings()
+    except ConfigError as exc:
+        note = envconf.recover(str(exc), env_data_dir())
+        if note is None:
+            raise  # faylni bot yozmagan (qo'lda tahrirlangan) — egasi serverda tuzatadi
+        log.error("Yangi sozlamalar bilan ishga tushib bo'lmadi (%s) — oldingi .env tiklandi", exc)
+        os.environ.clear()
+        os.environ.update(before)
+        envfile.load()
+        return load_settings(), [note]
+    envconf.confirm(settings.db_path.resolve().parent)  # hozirgi .env ishladi — «sinovdagi o'zgarish» belgisi kerak emas
+    return settings, []
+
+
 def start_backup_job(bot: Bot, ctx: AppContext) -> scheduler.DailyJob | None:
     """Avtomatik zaxira: haftada bir marta (BACKUP_DAY, standart dushanba; «har kuni» ham mumkin) BACKUP_TIME da
     egasiga bot.db nusxasi; o'tkazib yuborilgan bo'lsa — ishga tushganda."""
@@ -211,13 +238,20 @@ async def run() -> bool:
     # HTTP so'rovlar logi to'liq URL'ni yozadi (havoladagi tokenlar, GitHub imzoli manzillari) — faqat ogohlantirishlar
     for name in ("httpx", "httpcore", "httpx2", "httpcore2"):
         logging.getLogger(name).setLevel(logging.WARNING)
+    logs = logbuf.install()  # v1.23: loglar xotirada ham turadi (Mini App → Server → Loglar, /loglar)
+    try:
+        return await _run(logs)
+    finally:
+        logging.getLogger().removeHandler(logs)
+        logs.close()
 
-    # .env qayta o'qiladi (fayl ustun): bot o'zi yozgan sozlamalar — masalan, /ai_kalit bilan qo'shilgan zaxira kalit —
-    # konteynerni qayta yaratmasdan ham kuchga kiradi
-    refreshed = envfile.load()
-    if refreshed:
-        log.info(".env dan yangilangan sozlamalar: %s ta", len(refreshed))
-    settings = load_settings()
+
+async def _run(logs: logbuf.LogBuffer) -> bool:
+    # .env qayta o'qiladi (fayl ustun): bot o'zi yozgan sozlamalar — /ai_kalit bilan qo'shilgan zaxira kalit, Mini App
+    # yoki /sozlama bilan o'zgartirilgan qiymat — konteynerni qayta yaratmasdan ham kuchga kiradi
+    settings, notes = load_checked_settings()
+    logs.masker.refresh()
+    logs.attach(settings.db_path.resolve().parent / "logs", settings.timezone)
     db = await Database.open(settings.db_path)
     # Baza ochilgach har qanday xato ham uni yopsin: aks holda aiosqlite oqimi jarayonni osib qo'yadi
     # va launcher buzilgan yangilanishni orqaga qaytara olmaydi
@@ -234,6 +268,8 @@ async def run() -> bool:
             updater=UpdateManager(app_dir=APP_DIR, data_dir=data_dir),
             files=FileStore(db, data_dir / "files", settings.files_max_bytes),
             github=GitHubClient(settings.github_repo, settings.github_token, settings.github_branch) if settings.github_repo else None,
+            logs=logs,
+            env_boot=envconf.snapshot(),  # shu holatdan farq qilgan sozlama — «qayta ishga tushirishni kutmoqda»
         )
         bot = Bot(settings.telegram_token, default=DefaultBotProperties(link_preview_is_disabled=True))
         claude.chain.notify = owner_notifier(bot, settings.owner_ids)
@@ -241,6 +277,8 @@ async def run() -> bool:
         dp = build_dispatcher(ctx)
         me = await connect(bot, settings.owner_ids)
         ctx.reports.set_bot_info(me)
+        restarted = server.boot_note(ctx)  # /qayta_ishga yoki ilovadagi «Qayta ishga tushirish»dan keyin — «tayyor»
+        await send_notes(bot, ctx, notes + ([restarted] if restarted is not None else []))
         log.info(
             "Bot ishga tushdi: @%s · v%s · standart model: %s · egalari: %s",
             me.username,
@@ -264,10 +302,10 @@ async def run() -> bool:
         except Exception:  # noqa: BLE001 — ko'rinish botning ishlashiga xalaqit bermasin
             log.exception("Bot profilini o'rnatishda xato")
         await apply_menu_button(bot, settings.webapp_url)
-        server = None
+        web_server = None
         if settings.webapp_url:
             try:
-                server = await webapp.start_webapp(ctx, bot)
+                web_server = await webapp.start_webapp(ctx, bot)
             except OSError:
                 log.exception("Mini App serveri ishga tushmadi (port %s band?)", settings.webapp_port)
         jobs = [job for job in (start_backup_job(bot, ctx), start_update_check_job(bot, ctx)) if job is not None]
@@ -283,7 +321,7 @@ async def run() -> bool:
             await ctx.reports.stop()
             for job in jobs:
                 await job.stop()
-            await webapp.stop_webapp(server)
+            await webapp.stop_webapp(web_server)
     finally:
         await db.close()
         if bot is not None:

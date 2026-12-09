@@ -60,7 +60,7 @@ from .stats import (
     period_bounds,
 )
 from .insights import REPEAT_GAP
-from .store import CHAT_KEEP_DAYS, Group, Lead, ReportStore, iso
+from .store import CHAT_KEEP_DAYS, Group, Lead, ReportStore, iso, name_key
 from .tasks import TaskService, task_body
 from .vouchers import ROLE as VOUCHER_ROLE
 from .vouchers import VoucherService, reply_id
@@ -915,6 +915,17 @@ class ReportService:
     async def remind_recipients(self) -> list:
         """Eslatma oladigan operatorlar: ro'yxatda, Telegram ID ma'lum va botni ochgan (lichkaga yozsa bo'ladi)."""
         return list({p.user_id: p for p in await self.store.people("operator") if p.dm_ok and p.user_id}.values())
+
+    async def reach(self, bot: Bot | None = None) -> dict:
+        """v1.24.1: eslatmalar kimga yetadi — ro'yxatdagi operatorlar (bir xil ismli akkauntlar — bitta odam) va
+        ulardan botni ochganlari. Ilova shundan ogohlantiradi va bot havolasini ulashishni taklif qiladi."""
+        if bot is not None:
+            await self.refresh_bot_info(bot)  # bot username'i (havola uchun) — keshdan
+        ready: dict[str, bool] = {}
+        for person in await self.store.people("operator"):
+            key = name_key(person.name) or f"id{person.id}"
+            ready[key] = ready.get(key, False) or bool(person.dm_ok and person.user_id)
+        return {"operators": len(ready), "ready": sum(ready.values()), "bot": self.bot_info.get("username")}
 
     def _reminder_text(self, leads: list, now: datetime, head: str) -> str:
         lines = [head, ""]

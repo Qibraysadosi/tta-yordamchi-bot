@@ -600,6 +600,13 @@ class ReportStore:
         )
         return [_lead(r) for r in rows]
 
+    async def unmarked_count(self, created_after: str, created_before: str) -> int:
+        """v1.24.1: shu oraliqda tushgan va hali hech kim belgilamagan lidlar soni (ilovadagi «belgilanmagan» ro'yxati)."""
+        row = await self._one(
+            "SELECT COUNT(*) AS n FROM rp_leads l WHERE source != 'stub' AND created_at >= ? AND created_at < ?"
+            f" AND NOT {_marked('l')}", (created_after, created_before))
+        return int(row["n"]) if row is not None else 0
+
     async def mark_reminded(self, lead_ids: Iterable[int]) -> None:
         for lead_id in set(lead_ids):
             await self.conn.execute("UPDATE rp_leads SET reminded = 1 WHERE id = ?", (lead_id,))

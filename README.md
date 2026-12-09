@@ -233,7 +233,7 @@ Operator lidga qayta qo'ng'iroq qilishi kerak bo'lsa, bot buni o'zi eslab qoladi
 4. Operator lidga yangi belgi qo'ysa (reaksiya yoki izoh) — bajarildi; 👍 kabi asosiy natija — navbatdan chiqadi. 15 daqiqa ichida o'zgartirilgan belgi bajarilgan hisoblanmaydi (shunchaki tuzatish).
 5. **Kunlik hisobotda:** «🔁 Qayta qo'ng'iroq: 9/12 bajarildi · qolgan: Malika 2, Sardor 1». **Kundalikda** (sizga): bugun nechtasi vaqti kelgani, qilingani, qolgani va ertangi reja. `/qayta` — hozirgi navbat; Mini App → Hisobotlar → Lidlar → «Qayta qo'ng'iroq» (v1.24) — vaqti o'tgan, bugungi va keyingi kunlardagi va'dalar, bosilsa — lid kartasi. AI'dan: «bugun qayta qo'ng'iroqlar bajarildimi?».
 
-Bot o'rnatilgandan keyingi belgilar navbatga tushadi (eski tarix emas). Istisnodagi odamlar sanalmaydi. Eslatmani o'chirish — Sozlamalar → «Qayta qo'ng'iroq eslatmasi».
+Bot o'rnatilgandan keyingi belgilar navbatga tushadi (eski tarix emas). Istisnodagi odamlar sanalmaydi. Vaqti o'tganiga 7 kundan oshgan va'da «eskirgan» hisoblanadi (v1.24.1): `/qayta` va ilovadagi navbatda ko'rsatilmaydi (soni alohida yoziladi), bazada qoladi. Eslatmani o'chirish — Sozlamalar → «Qayta qo'ng'iroq eslatmasi».
 
 ## Kunlik tavsiya
 
@@ -288,13 +288,15 @@ Ixtiyoriy: `META_APP_SECRET` — ilova sozlamasida «Require App Secret» yoqilg
 
 Mini App → Hisobotlar (v1.24) — chatdagi buyruqlarsiz, bir joyda. Pastki menyu: **Bugun · Lidlar · Vazifalar · Arxiv · Yana** (Operatorlar va Sozlamalar endi «Yana» ichida).
 
-**Lidlar.** Tanlangan hisobot kunida tushgan yoki belgilangan lidlar, yangilari tepada: ism, kurs, tuman, kim nima deb belgilagani (izoh bo'lsa — izohning o'zi), «vaucher» va «qayta» belgilari. Tepada natija bo'yicha filtr («Belgilanmagan», 👍, 👎 …, yonida soni) va qidiruv — so'nggi 60 kundagi lidlar ichidan ism yoki telefon bo'yicha. ‹ › — oldingi va keyingi kunlar. «Bugun» ekranidagi «Yangi lidlar» va «Belgilanmagan» bosilsa — shu ro'yxat tayyor filtr bilan ochiladi.
+**Lidlar.** Tanlangan hisobot kunida tushgan yoki belgilangan lidlar, yangilari tepada: ism, kurs, tuman, kim nima deb belgilagani (izoh bo'lsa — izohning o'zi), «vaucher» va «qayta» belgilari. Tepada natija bo'yicha filtr («Belgilanmagan», 👍, 👎 …, yonida soni) va qidiruv — so'nggi 60 kundagi lidlar ichidan ism yoki telefon bo'yicha. ‹ › — oldingi va keyingi kunlar. «Bugun» ekranidagi «Yangi lidlar» va «Belgilanmagan» bosilsa — shu ro'yxat tayyor filtr bilan ochiladi. **«Belgilanmagan — so'nggi 7 kun»** (v1.24.1; boshqa kunlarda ham belgilanmagan lid bo'lsa ko'rinadi) — hali hech kim qo'ng'iroq qilmagan lidlar kunlarga bo'linmagan bitta ro'yxatda, telefon raqami bilan.
 
 **Lid kartasi** (lidni bosing): telefon (bosilsa — qo'ng'iroq), kurs, tuman, yosh, vaucher holati, «Postni guruhda ochish», qayta qo'ng'iroq va'dalari, **tarix** (kim, qachon, qaysi belgi yoki izoh; rad sababi va aytilgan vaqt) va ariza matni. **Natijani belgilash** — o'zingiz qo'ng'iroq qilgan bo'lsangiz: guruhda reaksiya qo'ygandek sanaladi (hisobotda sizning qo'ng'irog'ingiz), bot belgini guruhdagi postga ham qo'yadi — operatorlar ko'radi. Belgini almashtirish yoki olib tashlash ham shu yerda. «Istisnolar» ro'yxatida bo'lsangiz, belgi qo'yilmaydi (sanalmaydi).
 
 **Operatorlarga eslatish** (joriy kunda belgilanmagan lid bo'lsa) — /start bosgan operatorlarga hozirning o'zida ro'yxat boradi; 2 daqiqada bir marta.
 
-**Qayta qo'ng'iroq** (Lidlar ichidagi ikkinchi tab): vaqti o'tgan, bugungi va keyingi kunlardagi va'dalar — kim, kimga, qachon va nima uchun; so'nggi 7 kunda kim nechtasini bajargani. Kartadan va'dani navbatdan olib tashlash mumkin.
+**Qayta qo'ng'iroq** (Lidlar ichidagi ikkinchi tab): vaqti o'tgan (eng yangilari tepada), bugungi va keyingi kunlardagi va'dalar — kim, kimga, qachon va nima uchun; so'nggi 7 kunda kim nechtasini bajargani. Kartadan va'dani navbatdan olib tashlash mumkin. Vaqti o'tganiga 7 kundan oshgan va'dalar — **«Eskirgan»** (v1.24.1): navbatda va sanoqda yo'q, alohida ko'rinishda turadi (bazadan o'chmaydi).
+
+**Eslatmalar yetmayotgan bo'lsa** (v1.24.1). Belgilanmagan lidlar va qayta qo'ng'iroq eslatmalari operatorning lichkasiga boradi — buning uchun operator botni ochib bir marta «Start» bosgan bo'lishi kerak. Hech kim bosmagan bo'lsa, Lidlar ekranida ogohlantirish chiqadi; ba'zilari bosmagan bo'lsa — navbat va Operatorlar ekranida. **«Bot havolasini yuborish»** tugmasi Telegram'ning ulashish oynasini ochadi: havolani operatorlar guruhiga yoki har biriga yuborasiz. Kim bosmagani — Yana → Operatorlar («botga /start bosmagan»).
 
 **Yana:**
 - **Operatorlar** — natijalar va ro'yxat (avvalgi «Operatorlar» ekrani).

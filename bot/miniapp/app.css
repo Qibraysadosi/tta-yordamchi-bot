@@ -498,6 +498,7 @@ a { color: var(--link); }
 .btn.small { width: auto; padding: 8px 12px; font-size: 14px; border-radius: 10px; gap: 6px; }
 .btn.small .ic { width: 16px; height: 16px; }
 .callout-actions { display: flex; gap: 8px; margin-top: 9px; }
+.callout .btn .ic { color: inherit; margin-top: 0; }  /* tugma ichidagi belgi — tugma rangida */
 .title .badge { font-size: 12px; letter-spacing: 0; }
 .row .value.dim { opacity: 0.6; }
 .row[data-wrap] .sub, .row.env .sub { white-space: normal; }
@@ -545,8 +546,10 @@ a { color: var(--link); }
 .fchip {
   flex: none; border: 0; border-radius: 999px; padding: 7px 12px; font-size: 14px; white-space: nowrap;
   background: var(--surface); color: var(--text); box-shadow: var(--shadow);
+  display: inline-flex; align-items: center; gap: 5px;
 }
-.fchip b { font-weight: 600; color: var(--hint); margin-left: 2px; font-variant-numeric: tabular-nums; }
+.fchip b { font-weight: 600; color: var(--hint); font-variant-numeric: tabular-nums; }
+.fchip .ic { width: 14px; height: 14px; flex: none; margin: 0 -2px 0 -3px; }
 .fchip.on { background: var(--accent); color: var(--accent-text); }
 .fchip.on b { color: inherit; opacity: 0.85; }
 .fchip:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }

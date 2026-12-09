@@ -366,6 +366,7 @@
         if (same) same.accounts.push(p); else merged.push({ key, p, accounts: [p] });
       });
       let html = upLink() + '<div class="title">Operatorlar<small>' + esc(d.label) + ' · ' + esc(period(d)) + '</small></div>';
+      if (more) html += more.reachCallout(people.reach, isOwner);  // v1.24.1: eslatmalar kimga yetmayapti
       html += '<div class="section"><div class="section-h">Call center · ' + people.operators.length + ' ta' +
         (isOwner ? '<button data-action="r-add" data-kind="operator">+ Qo\'shish</button>' : '') + '</div>';
       if (people.operators.length) {

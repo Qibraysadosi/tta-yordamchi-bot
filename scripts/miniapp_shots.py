@@ -246,8 +246,13 @@ async def seed_reports(env: Env) -> None:
             row = await store._one("SELECT MAX(id) AS id FROM rp_events WHERE kind = 'comment'")
             callback = "ertaga 10:00" if status == "🤔" else None
             await store.save_analysis(row["id"], is_call=True, status=status, reason=reason, callback=callback)
+    for i, name in enumerate(("Otabek Salimov", "Zarina Qodirova")):  # oldingi kunlarda tushib, hali belgilanmagan (v1.24.1)
+        await g.post(f"Ism: {name}\nTelefon raqami: +998 9{i} 555-0{i}-1{i}\nYoshi: 2{i + 3}\nTumani: Sergeli\nKurs: Excel",
+                     ts(WED - timedelta(days=2), f"1{i}:15"))
     await store.commit()
     await reports.followups.sync()
+    for uid in (601, 602, 604):  # botni ochgan operatorlar (Nilufar hali «Start» bosmagan — v1.24.1 eslatmasi ko'rinsin)
+        await store.set_dm_ok(uid)
     await seed_leads_extras(env)
     # vazifalar: turli holatlar (kutilmoqda, so'raldi, «Yo'q», javobsiz, muddati o'tgan, bajarilgan)
     office = -1004444444444

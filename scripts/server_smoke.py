@@ -100,7 +100,8 @@ def leads_summary(data: dict) -> str:
     marked = sum(1 for item in items if item["status"])
     return (f"mode:{data['mode']} day:{data['day']} live:{data['live']} items:{len(items)} total:{data['total']} "
             f"marked:{marked} counts({nums(data['counts'])}) statuses:{len(data['statuses'])} "
-            f"callbacks({nums(data['callbacks'])}) missing:{missing}")
+            f"callbacks({nums(data['callbacks'])}) backlog({nums(data.get('backlog'))}) reach({nums(data.get('reach'))}) "
+            f"missing:{missing}")
 
 
 def card_summary(data: dict) -> str:
@@ -113,8 +114,9 @@ def card_summary(data: dict) -> str:
 
 
 def queue_summary(data: dict) -> str:
-    return (f"total:{data['total']} items:{len(data['items'])} enabled:{data['enabled']} counts({nums(data['counts'])}) "
-            f"week({nums(data['week'])}) by_person:{len(data['by_person'])}")
+    return (f"view:{data.get('view')} total:{data['total']} active:{data.get('active')} stale:{data.get('stale')} "
+            f"items:{len(data['items'])} enabled:{data['enabled']} counts({nums(data['counts'])}) "
+            f"week({nums(data['week'])}) by_person:{len(data['by_person'])} reach({nums(data.get('reach'))})")
 
 
 def vouchers_summary(data: dict) -> str:
@@ -180,9 +182,11 @@ def main() -> int:
             call(f"/api/report/leads/{item['id']}", auth, card_summary)
     for query in ("ova", "901", "a"):
         call("/api/report/leads?q=" + query, auth, leads_summary)
+    call("/api/report/leads?scope=backlog", auth, leads_summary)
     call("/api/report/leads/999999999", auth, expect=404)
     call("/api/report/leads?day=xato", auth, expect=400)
     call("/api/report/callbacks", auth, queue_summary)
+    call("/api/report/callbacks?view=stale", auth, queue_summary)
     for period in ("today", "this_week", "this_month", "last_month"):
         call("/api/report/vouchers?period=" + period, auth, vouchers_summary)
     call("/api/report/vouchers?status=approved", auth, vouchers_summary)

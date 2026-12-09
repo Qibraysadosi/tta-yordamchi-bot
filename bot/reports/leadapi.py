@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 SEARCH_DAYS = 60  # qidiruv shuncha kun ichidagi lidlardan (ism yoki telefon)
+BACKLOG_DAYS = 7  # «belgilanmagan» ro'yxati: so'nggi shuncha kunda tushgan, hali hech kim belgilamagan lidlar (v1.24.1)
 SEARCH_MIN = 2  # qidiruv so'zi kamida shuncha belgi
 QUERY_LIMIT = 60
 LIST_LIMIT = 300  # bitta ekrandagi lidlar (ko'p bo'lsa — eng so'nggilari)
@@ -83,15 +84,14 @@ class LeadAPI:
         return await self.service.store.lead(lead_id)
 
     async def _waiting(self, now: datetime) -> dict:
-        """Navbat soni (tab va «Yana» ekranidagi belgi uchun)."""
-        waiting = await self.service.followups.store.waiting()
-        moment = iso(now)
-        return {"total": len(waiting), "overdue": sum(1 for item in waiting if item.due_at <= moment)}
+        """Navbat soni (tab va «Yana» ekranidagi belgi uchun): faol va'dalar; eskirganlar — alohida."""
+        return await self.service.followups.waiting_counts(now)
 
     # ------------------------------------------------------------------ lidlar
     async def leads(self, request: web.Request) -> web.Response:
-        """Tanlangan hisobot kunidagi lidlar (shu davrda tushgan yoki belgilangan) yoki qidiruv (so'nggi SEARCH_DAYS
-        kun). status — natija emoji, «unmarked» (belgilanmagan) yoki bo'sh (hammasi)."""
+        """Tanlangan hisobot kunidagi lidlar (shu davrda tushgan yoki belgilangan), qidiruv (so'nggi SEARCH_DAYS kun)
+        yoki scope=backlog — so'nggi BACKLOG_DAYS kunda tushgan, hali hech kim belgilamagan lidlar. status — natija
+        emoji, «unmarked» (belgilanmagan) yoki bo'sh (hammasi)."""
         service = self.service
         await service.ensure()
         now = service.now()
@@ -112,7 +112,13 @@ class LeadAPI:
         status = (request.query.get("status") or "").strip()
         start, end = period_bounds(day, schedule, service.tz)
         upto = now + leadlist.SAME_SECOND  # ilovadan hozirgina qo'yilgan belgi ham ko'rinsin
-        if len(query) >= SEARCH_MIN:
+        backlog_from = now - timedelta(days=BACKLOG_DAYS)
+        if len(query) < SEARCH_MIN and request.query.get("scope") == "backlog":
+            mode, query, status = "backlog", "", ""
+            waiting = {lead.id for lead in await service.store.unmarked_leads(iso(backlog_from), iso(upto), again=True)}
+            found = await leadlist.collect(service, backlog_from, upto + leadlist.SAME_SECOND, schedule, upto,
+                                           keep=lambda lead: lead.id in waiting)
+        elif len(query) >= SEARCH_MIN:
             mode = "search"
             found = await leadlist.collect(
                 service, now - timedelta(days=SEARCH_DAYS), upto + leadlist.SAME_SECOND, schedule, upto,
@@ -139,7 +145,8 @@ class LeadAPI:
                       for entry in reversed(shown)],
             "total": total, "shown": len(shown), "role": self._role(request),
             "has_groups": bool(await service.store.groups_with("leads")),
-            "callbacks": await self._waiting(now),
+            "callbacks": await self._waiting(now), "reach": await service.reach(self.bot),
+            "backlog": {"days": BACKLOG_DAYS, "count": await service.store.unmarked_count(iso(backlog_from), iso(upto))},
         }
         if masked and mode == "search" and re.search(r"\d{3}", query):
             data["note"] = "Telefon raqami bo'yicha qidiruv rahbar uchun yopiq — ism bo'yicha qidiring."
@@ -202,8 +209,8 @@ class LeadAPI:
         if not result["leads"]:
             return _json({"ok": True, "sent": 0, "leads": 0, "message": "Belgilanmagan lid yo'q"})
         if not result["operators"]:
-            return _error("Eslatma oladigan operator yo'q: operator ro'yxatda bo'lishi va botni ochib /start bosgan "
-                          "bo'lishi kerak.", 409, "no_operators")
+            return _error("Eslatma oladigan operator yo'q: hech biri botni ochib «Start» bosmagan. Operatorlarga bot "
+                          "havolasini yuboring.", 409, "no_operators")
         if not result["sent"]:
             return _error("Eslatma hech kimga yetmadi — operatorlar botni to'xtatgan bo'lishi mumkin.", 502, "not_sent")
         self._reminded_at = time.monotonic()
@@ -215,8 +222,9 @@ class LeadAPI:
         service = self.service
         await service.ensure()
         await service.followups.sync()
-        data = await service.followups.queue_data(service.now(), hide=self.parent._show(request))
-        data["role"] = self._role(request)
+        view = "stale" if request.query.get("view") == "stale" else "active"
+        data = await service.followups.queue_data(service.now(), hide=self.parent._show(request), view=view)
+        data.update(role=self._role(request), reach=await service.reach(self.bot))
         return _json(data)
 
     async def drop_callback(self, request: web.Request) -> web.Response:
@@ -294,6 +302,7 @@ class LeadAPI:
         data: dict[str, Any] = {
             "role": self._role(request), "has_groups": bool(await store.groups_with("leads")),
             "operators": len(await store.people("operator")), "callbacks": await self._waiting(now),
+            "reach": await service.reach(self.bot),
             "vouchers": {"connected": bool(await service.vouchers.groups()),
                          "total": await service.vouchers.store.voucher_total(counted=True)},
         }

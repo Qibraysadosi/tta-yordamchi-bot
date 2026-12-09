@@ -33,7 +33,7 @@ def test_smoke_script_matches_api(tmp_path, monkeypatch, capsys):
             sys.stdout.write(out)
             assert code == 0 and "XULOSA: hammasi joyida" in out, out
             assert "XATO" not in out and "shakl kutilmagan" not in out
-            assert "/api/report/leads | mode:day" in out and "/api/report/callbacks | total:2" in out
+            assert "/api/report/leads | mode:day" in out and "/api/report/callbacks | view:active total:2 active:2 stale:0" in out
             for secret in (TOKEN, "+998", "Aziza", "Nodira"):  # maxfiy qiymat, telefon va ismlar chiqmaydi
                 assert secret not in out
         finally:

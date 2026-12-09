@@ -239,7 +239,7 @@ class ReportAPI:
                 "title": person.title,
             })
         return _json({"operators": result["operator"], "excluded": result["excluded"], "leaders": result["leader"],
-                      "staff": result["staff"]})
+                      "staff": result["staff"], "reach": await self.service.reach(self.bot)})
 
     # ------------------------------------------------------------------ o'zgartirish (faqat egasi)
     async def add_person(self, request: web.Request) -> web.Response:

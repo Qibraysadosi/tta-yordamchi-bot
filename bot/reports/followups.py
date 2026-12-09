@@ -43,6 +43,7 @@ CHECK_EVERY = timedelta(minutes=5)
 SYNC_BATCH = 500
 SHOWN = 15
 QUEUE_LIMIT = 300  # Mini App navbat ekranidagi qatorlar (vaqti yaqinlari oldin)
+STALE_AFTER = timedelta(days=7)  # v1.24.1: vaqti o'tganiga shuncha bo'lgan va'da «eskirgan» — navbatda ko'rsatilmaydi (bazada qoladi)
 RETRY_CHOICES = (0, 60, 120, 180, 1440, 2880)  # Mini App'dagi tanlovlar (daqiqa)
 RETRY_MAX = 7 * 24 * 60
 MORNING, AFTERNOON, EVENING, DAY_TIME = time(10, 0), time(14, 0), time(17, 0), time(10, 0)
@@ -237,9 +238,22 @@ class FollowupStore(ReportStore):
                                " ORDER BY due_at, id", (start, end))
         return [_followup(r) for r in rows]
 
-    async def waiting(self) -> list[Followup]:
-        rows = await self._all("SELECT * FROM rp_followups WHERE done_at IS NULL AND cancelled = 0 ORDER BY due_at, id")
+    async def waiting(self, since: str | None = None) -> list[Followup]:
+        """Ochiq va'dalar (vaqti bo'yicha). since — vaqti shundan keyin kelganlar: eskirganlarsiz (v1.24.1)."""
+        rows = await self._all("SELECT * FROM rp_followups WHERE done_at IS NULL AND cancelled = 0 AND due_at >= ?"
+                               " ORDER BY due_at, id", (since or "",))
         return [_followup(r) for r in rows]
+
+    async def stale(self, before: str, limit: int) -> list[Followup]:
+        """v1.24.1: eskirgan ochiq va'dalar (vaqti `before` dan oldin o'tgan) — yangilari oldin."""
+        rows = await self._all("SELECT * FROM rp_followups WHERE done_at IS NULL AND cancelled = 0 AND due_at < ?"
+                               " ORDER BY due_at DESC, id DESC LIMIT ?", (before, limit))
+        return [_followup(r) for r in rows]
+
+    async def stale_count(self, before: str) -> int:
+        row = await self._one("SELECT COUNT(*) AS n FROM rp_followups WHERE done_at IS NULL AND cancelled = 0"
+                              " AND due_at < ?", (before,))
+        return int(row["n"]) if row is not None else 0
 
     async def get(self, followup_id: int) -> Followup | None:
         row = await self._one("SELECT * FROM rp_followups WHERE id = ?", (followup_id,))
@@ -414,19 +428,46 @@ class FollowupService:
             lines.append(f"📅 Ertaga rejada: {len(tomorrow)} ta")
         return lines
 
-    async def queue_data(self, now: datetime, *, hide: Any = str, limit: int = QUEUE_LIMIT) -> dict:
-        """v1.24 (Mini App → Lidlar → Qayta qo'ng'iroq): navbatdagi va'dalar — vaqti o'tgan, bugun, keyingi kunlar —
-        va so'nggi 7 kun natijasi. hide — rahbarga matnlardagi raqamlar yashiriladi."""
+    @staticmethod
+    def stale_before(now: datetime) -> str:
+        """Vaqti shundan oldin o'tgan ochiq va'da — eskirgan (navbatda ko'rsatilmaydi, sanalmaydi)."""
+        return iso(now - STALE_AFTER)
+
+    async def waiting_counts(self, now: datetime) -> dict:
+        """v1.24.1: navbat belgisi uchun — faol va'dalar (jami, vaqti o'tgan) va eskirganlar soni."""
+        before, moment = self.stale_before(now), iso(now)
+        active = await self.store.waiting(before)
+        return {"total": len(active), "overdue": sum(1 for item in active if item.due_at <= moment),
+                "stale": await self.store.stale_count(before)}
+
+    async def queue_data(self, now: datetime, *, hide: Any = str, limit: int = QUEUE_LIMIT, view: str = "active") -> dict:
+        """v1.24 (Mini App → Lidlar → Qayta qo'ng'iroq): navbatdagi va'dalar — vaqti o'tgan (yangilari oldin), bugun,
+        keyingi kunlar — va so'nggi 7 kun natijasi. v1.24.1: STALE_AFTER dan ortiq kutganlar «eskirgan» — faol navbatga
+        kirmaydi (view="stale" — faqat ular). hide — rahbarga matnlardagi raqamlar yashiriladi."""
         reports = self.reports
         names = await reports.archive._names()
-        waiting = await self.store.waiting()
-        leads = await reports.store.leads_by_ids(f.lead_id for f in waiting)
-        moment = iso(now)
+        before, moment = self.stale_before(now), iso(now)
         end_of_day = iso(datetime.combine(now.date() + timedelta(days=1), time(0), tzinfo=now.tzinfo))
+        active = await self.store.waiting(before)
+        stale_total = await self.store.stale_count(before)
+        if view == "stale":
+            waiting = await self.store.stale(before, limit)
+            total = stale_total
+            counts = {"overdue": 0, "today": 0, "later": 0}
+        else:
+            view = "active"
+            overdue = [f for f in reversed(active) if f.due_at <= moment]  # eng yaqinda o'tgani tepada
+            today = [f for f in active if moment < f.due_at < end_of_day]
+            later = [f for f in active if f.due_at >= end_of_day]
+            total = len(active)
+            counts = {"overdue": len(overdue), "today": len(today), "later": len(later)}
+            waiting = overdue[:max(limit - len(today) - len(later), 0)] + today + later
+        leads = await reports.store.leads_by_ids(f.lead_id for f in waiting)
         items = []
         for followup in waiting:
             lead = leads.get(followup.lead_id)
-            state = "overdue" if followup.due_at <= moment else "today" if followup.due_at < end_of_day else "later"
+            state = ("stale" if view == "stale" else "overdue" if followup.due_at <= moment
+                     else "today" if followup.due_at < end_of_day else "later")
             items.append({
                 "id": followup.id, "lead_id": followup.lead_id, "state": state,
                 "name": hide((lead.name if lead else "") or "") or "Ism ko'rsatilmagan",
@@ -437,8 +478,8 @@ class FollowupService:
             })
         week = await self.stats(now - timedelta(days=7), now, now, hide=hide)
         return {
-            "items": items[:limit], "total": len(items), "enabled": (await reports.schedule()).followups,
-            "counts": {key: sum(1 for item in items if item["state"] == key) for key in ("overdue", "today", "later")},
+            "view": view, "items": items[:limit], "total": total, "enabled": (await reports.schedule()).followups,
+            "counts": counts, "active": len(active), "stale": stale_total, "stale_days": STALE_AFTER.days,
             "week": {key: week[key] for key in ("due", "done", "missed", "waiting", "not_delivered")},
             "by_person": week["by_person"][:10],
         }
@@ -456,11 +497,13 @@ class FollowupService:
         reports = self.reports
         s = await reports.schedule()
         names = await reports.archive._names()
-        waiting = await self.store.waiting()
+        before = self.stale_before(now)
+        waiting = await self.store.waiting(before)  # v1.24.1: eskirganlarsiz
+        stale = await self.store.stale_count(before)
         leads = await reports.store.leads_by_ids(f.lead_id for f in waiting)
         moment = iso(now)
         end_of_day = iso(datetime.combine(now.date() + timedelta(days=1), time(0), tzinfo=now.tzinfo))
-        overdue = [f for f in waiting if f.due_at <= moment]
+        overdue = [f for f in reversed(waiting) if f.due_at <= moment]  # eng yaqinda o'tgani tepada
         today = [f for f in waiting if moment < f.due_at < end_of_day]
         later = [f for f in waiting if f.due_at >= end_of_day]
         lines = ["🔁 <b>Qayta qo'ng'iroq navbati</b>", ""]
@@ -481,6 +524,8 @@ class FollowupService:
             lines.append("")
         if later:
             lines.append(f"Keyingi kunlarga: {len(later)} ta")
+        if stale:
+            lines.append(f"🗄 Eskirgan ({STALE_AFTER.days} kundan ortiq kutgan): {stale} ta — navbatda ko'rsatilmaydi")
         week = await self.stats(now - timedelta(days=7), now, now)
         if week["due"]:
             lines.append(f"So'nggi 7 kun: {week['due']} tadan {week['done']} tasi bajarildi"

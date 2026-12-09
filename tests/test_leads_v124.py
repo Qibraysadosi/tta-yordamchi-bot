@@ -3,7 +3,7 @@ Vaucherlar, Reklama, «Yana» va tezkor amallar (kundalik, tavsiya, ixtiyoriy da
 import asyncio
 import dataclasses
 import json
-from datetime import date
+from datetime import date, timedelta
 from urllib.parse import quote
 
 from aiogram.exceptions import TelegramBadRequest
@@ -17,7 +17,7 @@ from test_ads_v116 import FakeMeta, connect
 from test_archive import MON, SAT, THU, TUE, queue_analysis, seed_week
 from test_fix_miniapp import chromium, go_hash, navigate, settled
 from test_flow import OWNER, run
-from test_reports import LEADS, MALIKA, SARDOR, WED, local, person, ts
+from test_reports import LEADS, MALIKA, SARDOR, WED, Group, local, person, ts
 from test_reports_api import LEADER, Api, init_data
 from test_vouchers_v114 import Vouchers, answer
 
@@ -255,7 +255,7 @@ def test_remind_operators_now(tmp_path):
             reports, session = api.env.ctx.reports, api.env.session
             reports.now = lambda: local(THU, "21:30")  # ish vaqtidan tashqari ham — egasi so'radi
             none = await api.call("POST", "/api/report/leads/remind", status=409)
-            assert none["error"] == "no_operators" and "/start" in none["message"]
+            assert none["error"] == "no_operators" and "«Start»" in none["message"]
             await reports.store.set_dm_ok(MALIKA)
             await reports.store.mark_reminded([await lead_id(api, "Nodira")])  # avval eslatilgan bo'lsa ham
             session.clear()
@@ -292,7 +292,7 @@ def test_callbacks_queue_and_drop(tmp_path):
             assert (second["name"], second["who"], second["state"]) == ("Aziza Karimova", "Jasur", "later")
             assert data["week"]["due"] == 2 and data["week"]["done"] == 1  # Bobur: 🆒 → 👎 — bajarildi
             leads = await api.call("GET", "/api/report/leads")
-            assert leads["callbacks"] == {"total": 2, "overdue": 1}
+            assert leads["callbacks"] == {"total": 2, "overdue": 1, "stale": 0}
 
             hidden = await api.call("GET", "/api/report/callbacks", user=BOSS)
             assert hidden["role"] == "leader" and [i["name"] for i in hidden["items"]] == ["Dilshod", "Aziza Karimova"]
@@ -303,6 +303,106 @@ def test_callbacks_queue_and_drop(tmp_path):
             assert [i["name"] for i in after["items"]] == ["Aziza Karimova"] and after["counts"]["overdue"] == 0
             await api.call("DELETE", f"/api/report/callbacks/{first['id']}", status=404)
             await api.call("DELETE", "/api/report/callbacks/abc", status=404)
+        finally:
+            await api.close()
+    run(go())
+
+
+def test_stale_followups_leave_the_queue(tmp_path):
+    """v1.24.1: vaqti o'tganiga 7 kundan oshgan va'da — «eskirgan»: faol navbatda, belgida va /qayta da yo'q."""
+    async def go():
+        api = await week(tmp_path, followups=True)
+        try:
+            reports = api.env.ctx.reports
+            await reports.followups.sync()
+            fresh = await api.call("GET", "/api/report/callbacks")  # chorshanba 20:00 — hammasi faol
+            assert (fresh["view"], fresh["total"], fresh["active"], fresh["stale"], fresh["stale_days"]) == ("active", 2, 2, 0, 7)
+
+            reports.now = lambda: local(date(2026, 10, 29), "20:00")  # Dilshod: 21.10 12:45 dan beri — 8 kun
+            data = await api.call("GET", "/api/report/callbacks")
+            assert [i["name"] for i in data["items"]] == ["Aziza Karimova"] and data["items"][0]["state"] == "overdue"
+            assert (data["total"], data["active"], data["stale"]) == (1, 1, 1)
+            assert data["counts"] == {"overdue": 1, "today": 0, "later": 0}
+            old = await api.call("GET", "/api/report/callbacks?view=stale")
+            assert (old["view"], old["total"], old["active"]) == ("stale", 1, 1)
+            assert [(i["name"], i["state"], i["who"]) for i in old["items"]] == [("Dilshod", "stale", "Malika")]
+            assert (await api.call("GET", "/api/report/leads"))["callbacks"] == {"total": 1, "overdue": 1, "stale": 1}
+            assert (await api.call("GET", "/api/report/more"))["callbacks"] == {"total": 1, "overdue": 1, "stale": 1}
+            text = await reports.followups.queue_text(reports.now())  # /qayta
+            assert "Vaqti o'tgan: 1" in text and "Aziza Karimova" in text and "Dilshod" not in text
+            assert "🗄 Eskirgan (7 kundan ortiq kutgan): 1 ta" in text
+
+            # lid kartasida va'da ko'rinadi — egasi olib tashlay oladi
+            card = await api.call("GET", f"/api/report/leads/{await lead_id(api, 'Dilshod')}")
+            assert [f["overdue"] for f in card["followups"]] == [True]
+            await api.call("DELETE", f"/api/report/callbacks/{card['followups'][0]['id']}")
+            assert (await api.call("GET", "/api/report/callbacks"))["stale"] == 0
+
+            # vaqti o'tganlar — eng yaqinda o'tgani tepada
+            store = reports.followups.store
+            aziza = await lead_id(api, "Aziza Karimova")
+            for hours in (30, 2, 50):
+                due = reports.now() - timedelta(hours=hours)
+                await store.add(lead_id=aziza, user_id=SARDOR, event_id=None, kind="retry", note="🆒 ko'tarmadi",
+                                created_at=leadlist.iso(due - timedelta(hours=3)), due_at=leadlist.iso(due))
+            dues = [i["due"] for i in (await api.call("GET", "/api/report/callbacks"))["items"] if i["who"] == "Sardor"]
+            assert dues == ["bugun 18:00", "kecha 14:00", "27.10 18:00"]
+        finally:
+            await api.close()
+    run(go())
+
+
+def test_unmarked_backlog(tmp_path):
+    """v1.24.1: so'nggi 7 kunda tushgan, hali hech kim belgilamagan lidlar — kunlarga bo'linmagan bitta ro'yxat."""
+    async def go():
+        api = await week(tmp_path)
+        try:
+            reports = api.env.ctx.reports
+            g = Group(api.env)
+            g.mid = 5000
+            await g.post("Ism: Eski lid\nTelefon: 90 111 00 01\nKurs: Excel", ts(date(2026, 10, 14), "12:00"))  # 8 kun oldin
+            await g.post("Ism: Kechagi\nTelefon: 90 111 00 02\nKurs: Excel", ts(WED, "16:00"))
+            reports.now = lambda: local(THU, "15:00")
+            day = await api.call("GET", "/api/report/leads")
+            assert day["mode"] == "day" and day["counts"]["unmarked"] == 1 and day["backlog"] == {"days": 7, "count": 2}
+
+            data = await api.call("GET", "/api/report/leads?scope=backlog&status=" + quote("👍"))  # filtr qo'llanmaydi
+            assert (data["mode"], data["status"], data["total"]) == ("backlog", "", 2)
+            assert names(data) == ["Nodira", "Kechagi"] and all(item["status"] is None for item in data["items"])
+            assert data["items"][1]["when"] == "21.10 16:00" and data["counts"] == {"all": 2, "unmarked": 2}
+            assert (await api.call("GET", "/api/report/leads?scope=backlog&q=bobur"))["mode"] == "search"  # qidiruv ustun
+
+            kechagi = await lead_id(api, "Kechagi")
+            await api.call("POST", f"/api/report/leads/{kechagi}/status", {"status": "👍"})  # belgilandi — ro'yxatdan chiqadi
+            after = await api.call("GET", "/api/report/leads?scope=backlog")
+            assert names(after) == ["Nodira"] and after["backlog"]["count"] == 1
+            hidden = await api.call("GET", "/api/report/leads?scope=backlog", user=BOSS)
+            assert hidden["mode"] == "backlog" and hidden["items"][0]["phones"] == ["+998 95 ***-**-33"]
+        finally:
+            await api.close()
+    run(go())
+
+
+def test_reminder_reach(tmp_path):
+    """v1.24.1: eslatmalar kimga yetadi — botni ochgan operatorlar soni (ilovadagi ogohlantirish uchun)."""
+    async def go():
+        api = await week(tmp_path)
+        try:
+            reports = api.env.ctx.reports
+            none = {"operators": 2, "ready": 0, "bot": "claude_test_bot"}
+            assert (await api.call("GET", "/api/report/leads"))["reach"] == none
+            bot_name = reports.bot_info["username"]
+            for path in ("/api/report/callbacks", "/api/report/more", "/api/report/people"):
+                assert (await api.call("GET", path))["reach"] == none, path
+            assert (await api.call("GET", "/api/report/more", user=BOSS))["reach"] == none  # rahbar ham ko'radi
+
+            await reports.store.set_dm_ok(MALIKA)  # Malika botda «Start» bosdi
+            assert (await api.call("GET", "/api/report/leads"))["reach"] == {"operators": 2, "ready": 1, "bot": bot_name}
+            # ikkinchi akkaunt (bir xil ism) — o'sha odam: sanoq o'zgarmaydi
+            await reports.store.add_person("operator", username="malika_ish", user_id=None, name="Malika")
+            assert (await api.call("GET", "/api/report/people"))["reach"] == {"operators": 2, "ready": 1, "bot": bot_name}
+            await reports.store.set_dm_ok(SARDOR)
+            assert (await api.call("GET", "/api/report/more"))["reach"]["ready"] == 2
         finally:
             await api.close()
     run(go())
@@ -420,7 +520,8 @@ def test_more_screen_and_quick_actions(tmp_path):
             await reports.followups.sync()
             more = await api.call("GET", "/api/report/more")
             assert more["role"] == "owner" and more["operators"] == 2 and more["has_groups"] is True
-            assert more["callbacks"] == {"total": 2, "overdue": 1} and more["vouchers"] == {"connected": False, "total": 0}
+            assert more["callbacks"] == {"total": 2, "overdue": 1, "stale": 0}
+            assert more["vouchers"] == {"connected": False, "total": 0}
             assert more["ads"] == {"connected": False} and more["advice"]["busy"] is False and more["advice"]["model"]
             assert more["journal"]["time"] == "20:00" and more["today"] == "2026-10-21" and more["since"] == "2026-10-01"
             limited = await api.call("GET", "/api/report/more", user=BOSS)
@@ -546,6 +647,14 @@ def test_leads_screen_in_browser(tmp_path):
                 await rows_are(page, "#lead-body", ["Nodira"])
                 assert await page.evaluate("document.querySelector('.fchip.on').dataset.key") == "unmarked"
 
+                # hech bir operator botni ochmagan — ogohlantirish va bot havolasini ulashish (Telegram «ulashish» oynasi)
+                note = await page.inner_text("#reach-note")
+                assert "Eslatmalar operatorlarga yetmayapti: 2 tadan hech biri botda «Start» bosmagan" in note
+                await page.evaluate("() => { window.__opened = []; window.open = (url) => { window.__opened.push(url); }; }")
+                await page.click("#reach-note [data-action=rl-share]")
+                shared = await page.evaluate("window.__opened[0]")
+                assert shared.startswith("https://t.me/share/url?url=https%3A%2F%2Ft.me%2Fclaude_test_bot&text=Lidlar")
+
                 # hammasi: sarlavha, davr, natijalar
                 await page.click("[data-action=rl-filter][data-key='']")
                 await rows_are(page, "#lead-body", ["Nodira", "Aziza Karimova"])
@@ -612,6 +721,31 @@ def test_leads_screen_in_browser(tmp_path):
                 await rows_are(page, "#screen", ["Aziza Karimova"])
                 await navigate(page, lambda: page.click("[data-action=rl-tab][data-tab=day]"))
                 assert await page.evaluate("location.hash") == "#r-leads"
+
+                # bitta operator «Start» bosdi: Lidlarda ogohlantirish yo'q, navbatda — kim olmayotgani haqida eslatma
+                await reports.store.set_dm_ok(MALIKA)
+                await page.reload()
+                await settled(page)
+                await rows_are(page, "#lead-body", ["Nodira", "Aziza Karimova"])
+                assert await page.locator("#reach-note").count() == 0
+                await navigate(page, lambda: page.click("#lead-queue-tab"))
+                assert "2 ta operatordan 1 tasi eslatma oladi" in await page.inner_text("#reach-note")
+
+                # bir haftadan keyin: va'da «eskirgan» — faol navbat bo'sh, alohida ko'rinishda turadi
+                reports.now = lambda: local(date(2026, 10, 31), "10:00")
+                await page.reload()
+                await settled(page)
+                text = await page.evaluate(TEXT)
+                assert "Navbat bo'sh" in text and "Qayta qo'ng'iroq navbati · 0 ta" in text
+                chips = [" ".join(text.split()) for text in await page.locator(".filters .fchip").all_inner_texts()]
+                assert chips == ["Faol 0", "Eskirgan 1"]
+                await page.click("[data-action=rl-qview][data-key=stale]")
+                await rows_are(page, "#screen", ["Aziza Karimova"])
+                assert "7 kundan oshgan" in await page.evaluate(TEXT)
+                assert await page.evaluate("document.querySelector('.fchip.on').dataset.key") == "stale"
+                await page.click("[data-action=rl-qview][data-key=active]")
+                await page.wait_for_function("document.querySelector('#screen').textContent.includes(\"Navbat bo'sh\")")
+                reports.now = lambda: local(THU, "15:00")
 
                 # rahbar: raqamlar yashirilgan, qo'ng'iroq havolasi va belgilash yo'q
                 page, base = await open_page(api, init=init_data(*BOSS))
@@ -785,3 +919,47 @@ def test_vouchers_and_ads_in_browser(tmp_path):
         finally:
             await api.close()
     run(go())
+
+
+def test_backlog_view_in_browser(tmp_path):
+    async def go():
+        api = await week(tmp_path)
+        try:
+            reports = api.env.ctx.reports
+            g = Group(api.env)
+            g.mid = 5000
+            await g.post("Ism: Kechagi\nTelefon: 90 111 00 02\nKurs: Excel", ts(WED, "16:00"))
+            reports.now = lambda: local(THU, "15:00")
+            await reports.store.set_dm_ok(MALIKA)
+            kechagi = await lead_id(api, "Kechagi")
+            async with chromium() as open_page:
+                page, base = await open_page(api)
+                await page.goto(base + "#r-leads")
+                await settled(page)
+                await rows_are(page, "#lead-body", ["Nodira", "Aziza Karimova"])
+                more = page.locator("[data-action=rl-backlog][data-on='1']")  # boshqa kunda ham belgilanmagan lid bor
+                label = await more.inner_text()
+                assert "Belgilanmagan — so'nggi 7 kun" in label and "2 ta" in label
+                await more.click()
+                await rows_are(page, "#lead-body", ["Nodira", "Kechagi"])
+                assert await page.inner_text("#lead-sub") == "So'nggi 7 kun · 2 ta lid belgilanmagan"
+                text = await page.evaluate(TEXT)
+                assert "Operatorlarga eslatish" in text and "jonli" not in text and "21.10 16:00" in text
+
+                # kartadan belgilash — ro'yxatdan chiqadi (ko'rinish o'zgarmaydi)
+                await page.click(f".row.lead[data-id='{kechagi}']")
+                await page.wait_for_selector(".sheet [data-action=rl-mark]")
+                async with page.expect_response(lambda r: r.url.endswith(f"/api/report/leads/{kechagi}/status")):
+                    await page.click(".sheet [data-action=rl-mark][data-status='👎']")
+                await page.wait_for_function(CLOSED)
+                await rows_are(page, "#lead-body", ["Nodira"])
+                assert await page.inner_text("#lead-sub") == "So'nggi 7 kun · 1 ta lid belgilanmagan"
+
+                # kun bo'yicha ko'rinishga qaytish: boshqa kunlarda belgilanmagan qolmadi — havola ham yo'q
+                await page.click("[data-action=rl-backlog][data-on='0']")
+                await rows_are(page, "#lead-body", ["Nodira", "Kechagi", "Aziza Karimova"])  # Kechagi — bugun belgilandi
+                assert await page.locator("[data-action=rl-backlog]").count() == 0
+        finally:
+            await api.close()
+    run(go())
+

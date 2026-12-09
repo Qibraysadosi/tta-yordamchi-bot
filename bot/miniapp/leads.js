@@ -42,16 +42,36 @@
       window.open(url, '_blank');
     }
 
+    // Eslatmalar kimga yetadi (v1.24.1): operatorlar botni ochmagan bo'lsa — ogohlantirish va bot havolasini ulashish
+    function reachCallout(reach, isOwner, brief) {  // brief — ro'yxat tepasida qisqa ko'rinish
+      if (!reach || !reach.operators || reach.ready >= reach.operators) return '';
+      cache.reach = reach;
+      const text = brief ? 'Eslatmalar operatorlarga yetmayapti: ' + reach.operators + ' tadan hech biri botda «Start» bosmagan.'
+        : reach.ready ? reach.operators + ' ta operatordan ' + reach.ready + ' tasi eslatma oladi. Qolganlari botda «Start» bosishi kerak — kimligi «Operatorlar»da ko\'rinadi.'
+          : 'Eslatmalar hech kimga yetmayapti: ' + reach.operators + ' ta operatordan hech biri botni ochmagan. Botda «Start» bosishsa, belgilanmagan lidlar va qayta qo\'ng\'iroq eslatmalari lichkasiga boradi.';
+      return '<div class="callout warn" id="reach-note">' + icon('alert') + '<div>' + text +
+        (isOwner && reach.bot ? '<div class="callout-actions"><button class="btn small secondary" data-action="rl-share">' + icon('send') + 'Bot havolasini yuborish</button></div>' : '') +
+        '</div></div>';
+    }
+    function shareBot() {
+      const reach = cache.reach;
+      if (!reach || !reach.bot) return;
+      const text = 'Lidlar bo\'yicha eslatmalar kelishi uchun shu botni ochib «Start» tugmasini bosing';
+      openLink('https://t.me/share/url?url=' + encodeURIComponent('https://t.me/' + reach.bot) + '&text=' + encodeURIComponent(text));
+    }
+
     // ---------------------------------------------------------- LIDLAR
     function segTabs(active, count) {
       const tab = (id, label) => '<button role="tab" aria-selected="' + (active === id) + '" class="' + (active === id ? 'on' : '') +
         '" data-action="rl-tab" data-tab="' + id + '"' + (id === 'queue' ? ' id="lead-queue-tab"' : '') + '>' + label + '</button>';
       return '<div class="seg" role="tablist">' + tab('day', 'Kun bo\'yicha') + tab('queue', 'Qayta qo\'ng\'iroq' + (count ? ' · ' + count : '')) + '</div>';
     }
-    function leadRow(x) {
-      const facts = [x.course, x.district].filter(Boolean).join(' · ') || x.phones[0] || '';
+    function leadRow(x, backlog) {  // backlog — hammasi belgilanmagan: natija o'rnida telefon
+      const facts = [x.course, x.district].filter(Boolean).join(' · ') || (backlog ? '' : x.phones[0]) || '';
       let result;
-      if (x.status) {
+      if (backlog) {
+        result = x.phones.length ? '<div class="sub who">' + esc(x.phones.join(', ')) + '</div>' : '';
+      } else if (x.status) {
         const what = x.comment ? '«' + x.comment + '»' : x.label;
         result = '<div class="sub who">' + esc(x.by.length ? x.by.join(', ') + (what ? ' · ' + what : '') : what) + '</div>';
       } else {
@@ -66,29 +86,42 @@
     function leadsBody(d) {
       const c = d.counts;
       let html = '';
+      const backlog = d.mode === 'backlog';
       if (d.mode === 'day') {
         html += '<div class="period-nav" style="margin:0 0 10px"><button class="pill" data-action="rl-day" data-day="' + esc(d.prev) + '" aria-label="Oldingi kun">' + icon('chevronLeft') + '</button>' +
           '<span class="when">' + esc(period(d)) + (d.live ? ' <span class="live">jonli</span>' : '') + '</span>' +
           '<button class="pill" ' + (d.next ? 'data-action="rl-day" data-day="' + esc(d.next) + '"' : 'disabled') + ' aria-label="Keyingi kun">' + icon('chevronRight') + '</button></div>';
       }
-      html += '<div class="filters">' + fchip('rl-filter', '', !cache.status, 'Hammasi', c.all) +
-        fchip('rl-filter', 'unmarked', cache.status === 'unmarked', 'Belgilanmagan', c.unmarked) +
-        d.statuses.filter((s) => c[s.emoji] || cache.status === s.emoji).map((s) => fchip('rl-filter', s.emoji, cache.status === s.emoji, esc(s.emoji + ' ' + s.label), c[s.emoji] || 0)).join('') +
-        (c[d.other] ? fchip('rl-filter', d.other, cache.status === d.other, esc(d.other) + ' aniqlanmagan', c[d.other]) : '') + '</div>';
+      if (d.role === 'owner' && d.mode !== 'search' && d.reach && !d.reach.ready) html += '<div style="margin-bottom:10px">' + reachCallout(d.reach, true, true) + '</div>';
+      if (backlog) {  // so'nggi kunlarda tushgan, hali hech kim belgilamagan lidlar — bir ro'yxatda
+        html += '<div class="filters"><button class="fchip" data-action="rl-backlog" data-on="0">' + icon('chevronLeft') + 'Kun bo\'yicha</button>' +
+          '<span class="fchip on">Belgilanmagan · ' + d.backlog.days + ' kun <b>' + c.all + '</b></span></div>';
+      } else {
+        html += '<div class="filters">' + fchip('rl-filter', '', !cache.status, 'Hammasi', c.all) +
+          fchip('rl-filter', 'unmarked', cache.status === 'unmarked', 'Belgilanmagan', c.unmarked) +
+          d.statuses.filter((s) => c[s.emoji] || cache.status === s.emoji).map((s) => fchip('rl-filter', s.emoji, cache.status === s.emoji, esc(s.emoji + ' ' + s.label), c[s.emoji] || 0)).join('') +
+          (c[d.other] ? fchip('rl-filter', d.other, cache.status === d.other, esc(d.other) + ' aniqlanmagan', c[d.other]) : '') + '</div>';
+      }
+      const beyond = d.mode === 'day' && d.backlog && d.backlog.count > c.unmarked;  // boshqa kunlarda ham belgilanmaganlar bor
+      const all = beyond ? '<div class="group" style="margin-bottom:10px"><button class="row no-tile" data-action="rl-backlog" data-on="1"><span class="body"><div class="label">Belgilanmagan — so\'nggi ' + d.backlog.days + ' kun</div>' +
+        '<div class="sub">hali hech kim qo\'ng\'iroq qilmagan lidlar</div></span><span class="value">' + d.backlog.count + ' ta</span>' + chev() + '</button></div>' : '';
+      html += all;
       if (d.items.length) {
-        html += '<div class="group">' + d.items.map(leadRow).join('') + '</div>';
+        html += '<div class="group">' + d.items.map((x) => leadRow(x, backlog)).join('') + '</div>';
       } else {
         html += '<div class="group">' + (d.mode === 'search' ? emptyState('search', 'Topilmadi', 'So\'nggi ' + d.search_days + ' kunda bunday lid yo\'q. Ism yoki telefon raqamining bir qismini yozing.')
-          : cache.status ? emptyState('check', 'Bu natijada lid yo\'q', 'Boshqa filtrni tanlang.')
-            : emptyState('inbox', 'Bu davrda lid yo\'q', 'Lid guruhga tushishi yoki belgilanishi bilan shu yerda ko\'rinadi.')) + '</div>';
+          : backlog ? emptyState('check', 'Hammasi belgilangan', 'So\'nggi ' + d.backlog.days + ' kunda tushgan lidlarning hammasiga kimdir javob bergan.')
+            : cache.status ? emptyState('check', 'Bu natijada lid yo\'q', 'Boshqa filtrni tanlang.')
+              : emptyState('inbox', 'Bu davrda lid yo\'q', 'Lid guruhga tushishi yoki belgilanishi bilan shu yerda ko\'rinadi.')) + '</div>';
       }
       if (d.total > d.shown) html += '<p class="note">Ko\'p — eng so\'nggi ' + d.shown + ' tasi ko\'rsatildi (jami ' + d.total + '). Qidiruvdan foydalaning.</p>';
       if (d.note) html += '<p class="note">' + esc(d.note) + '</p>';
-      if (d.role === 'owner' && d.mode === 'day' && d.live && c.unmarked) {
+      if (d.role === 'owner' && ((d.mode === 'day' && d.live && c.unmarked) || (backlog && c.all))) {
         html += '<div class="btn-row"><button class="btn secondary" data-action="rl-remind">' + icon('bell') + 'Operatorlarga eslatish</button></div>';
       }
       html += '<p class="note">' + (d.mode === 'search' ? 'Qidiruv so\'nggi ' + d.search_days + ' kundagi lidlar ichidan' + (d.role === 'owner' ? ' — ism yoki telefon bo\'yicha.' : ' — ism bo\'yicha.')
-        : 'Shu davrda tushgan yoki belgilangan lidlar; natija — hozirgi holat. Lidni bosing — tarix' + (d.role === 'owner' ? ', qo\'ng\'iroq va natijani belgilash.' : '.')) + '</p>';
+        : backlog ? 'So\'nggi ' + d.backlog.days + ' kunda tushgan va hali hech kim belgilamagan lidlar, yangilari tepada. Lidni bosing — ' + (d.role === 'owner' ? 'qo\'ng\'iroq va natijani belgilash.' : 'ariza matni.')
+          : 'Shu davrda tushgan yoki belgilangan lidlar; natija — hozirgi holat. Lidni bosing — tarix' + (d.role === 'owner' ? ', qo\'ng\'iroq va natijani belgilash.' : '.')) + '</p>';
       return html;
     }
     function leadDay() { return DAY_RE.test(state.param || '') ? state.param : ''; }
@@ -97,7 +130,8 @@
       const q = [];
       const day = leadDay();
       if (day) q.push('day=' + encodeURIComponent(day));
-      if (cache.status) q.push('status=' + encodeURIComponent(cache.status));
+      if (cache.backlog) q.push('scope=backlog');
+      else if (cache.status) q.push('status=' + encodeURIComponent(cache.status));
       if (cache.query) q.push('q=' + encodeURIComponent(cache.query));
       const d = await api('api/report/leads' + (q.length ? '?' + q.join('&') : ''));
       if (!live() || mine !== cache.loads) return;
@@ -108,7 +142,8 @@
       const c = d.counts;
       if (sub) {
         sub.textContent = d.mode === 'search' ? 'Qidiruv · ' + c.all + ' ta topildi'
-          : d.label + ' · ' + c.all + ' ta lid' + (c.unmarked ? ' · ' + c.unmarked + ' tasi belgilanmagan' : '');
+          : d.mode === 'backlog' ? 'So\'nggi ' + d.backlog.days + ' kun · ' + c.all + ' ta lid belgilanmagan'
+            : d.label + ' · ' + c.all + ' ta lid' + (c.unmarked ? ' · ' + c.unmarked + ' tasi belgilanmagan' : '');
       }
       if (tab) tab.textContent = 'Qayta qo\'ng\'iroq' + (d.callbacks.total ? ' · ' + d.callbacks.total : '');
       body.innerHTML = leadsBody(d);
@@ -179,25 +214,43 @@
     }
 
     // ---------------------------------------------------------- QAYTA QO'NG'IROQ NAVBATI
-    function queueRow(x) {
+    function queueRow(x, someReach) {
       const why = (x.kind === 'callback' ? '«' + x.note + '»' : x.note) + ' · ' + x.since;
       return '<button class="row lead" data-action="rl-open" data-id="' + x.lead_id + '">' + avatar(x.who) +
         '<span class="body"><div class="label">' + esc(x.name) + '</div><div class="sub">' + esc([x.who, x.course].filter(Boolean).join(' · ')) + '</div>' +
-        '<div class="sub who">' + esc(why) + (x.reminded && !x.notified ? ' · ⚠️ eslatma yetmadi' : '') + '</div></span>' +
+        '<div class="sub who">' + esc(why) + (someReach && x.reminded && !x.notified ? ' · ⚠️ eslatma yetmadi' : '') + '</div></span>' +
         '<span class="when' + (x.state === 'overdue' ? ' bad' : '') + '">' + esc(x.due) + '</span></button>';
     }
     async function renderQueue(live) {
       const head = (n) => '<div class="title">Lidlar<small>Qayta qo\'ng\'iroq navbati' + (n == null ? '' : ' · ' + n + ' ta') + '</small></div>' + segTabs('queue', n || 0);
       $screen.innerHTML = head(null) + skeleton(5);
-      const d = await api('api/report/callbacks');
+      const stale = cache.qview === 'stale';
+      const d = await api('api/report/callbacks' + (stale ? '?view=stale' : ''));
       if (!live()) return;
       cache.queue = d;
       const c = d.counts, w = d.week;
-      let html = head(d.total) + '<div class="stats" style="margin-top:12px">' + tile('Vaqti o\'tgan', c.overdue, '', c.overdue ? 'alarm' : '') +
+      const someReach = !d.reach || d.reach.ready > 0;
+      const row = (x) => queueRow(x, someReach);
+      let html = head(d.active);
+      const note = reachCallout(d.reach, d.role === 'owner');
+      if (note) html += '<div style="margin-top:10px">' + note + '</div>';
+      if (d.stale || stale) {  // eskirganlar bo'lsa — ikki ko'rinish
+        html += '<div class="filters" style="margin-top:10px">' + fchip('rl-qview', 'active', !stale, 'Faol', d.active) +
+          fchip('rl-qview', 'stale', stale, 'Eskirgan', d.stale) + '</div>';
+      }
+      if (stale) {
+        html += d.items.length ? '<div class="group">' + d.items.map(row).join('') + '</div>'
+          : '<div class="group">' + emptyState('check', 'Eskirgan va\'da yo\'q', '') + '</div>';
+        if (d.total > d.items.length) html += '<p class="note">Ko\'p — eng so\'nggi ' + d.items.length + ' tasi ko\'rsatildi (jami ' + d.total + ').</p>';
+        html += '<p class="note">Vaqti o\'tganiga ' + d.stale_days + ' kundan oshgan va\'dalar: navbatda ko\'rsatilmaydi va sanalmaydi, bazada turadi. Lid hali kerak bo\'lsa — oching va natijasini belgilang.</p>';
+        $screen.innerHTML = html;
+        return;
+      }
+      html += '<div class="stats" style="margin-top:12px">' + tile('Vaqti o\'tgan', c.overdue, '', c.overdue ? 'alarm' : '') +
         tile('Bugun', c.today) + tile('Keyin', c.later) + '</div>';
       QSTATES.forEach(([key, label]) => {
         const items = d.items.filter((x) => x.state === key);
-        if (items.length) html += '<div class="section"><div class="section-h">' + label + ' · ' + items.length + '</div><div class="group">' + items.map(queueRow).join('') + '</div></div>';
+        if (items.length) html += '<div class="section"><div class="section-h">' + label + ' · ' + c[key] + '</div><div class="group">' + items.map(row).join('') + '</div></div>';
       });
       if (!d.total) html += '<div class="group" style="margin-top:12px">' + emptyState('check', 'Navbat bo\'sh', 'Qayta qo\'ng\'iroq va\'dalari shu yerda ko\'rinadi.') + '</div>';
       if (d.total > d.items.length) html += '<p class="note">Ko\'p — vaqti yaqin ' + d.items.length + ' tasi ko\'rsatildi (jami ' + d.total + ').</p>';
@@ -208,7 +261,8 @@
       }
       html += '<p class="note">' + (w.due ? 'So\'nggi 7 kunda vaqti kelgan ' + w.due + ' tadan ' + w.done + ' tasi bajarildi' + (w.missed ? ', ' + w.missed + ' tasi qolib ketdi' : '') + '. ' : '') +
         'Operator «ertaga qilaman» deb yozsa yoki 🆒 / 🤔 qo\'ysa, vaqti kelganda bot unga lichkada eslatadi' +
-        (d.enabled ? '' : ' (hozir eslatma o\'chiq — Yana → Sozlamalar)') + '. Lidga yangi belgi qo\'yilsa — navbatdan chiqadi.</p>';
+        (d.enabled ? '' : ' (hozir eslatma o\'chiq — Yana → Sozlamalar)') + '. Lidga yangi belgi qo\'yilsa — navbatdan chiqadi' +
+        (d.stale ? '; ' + d.stale_days + ' kundan ortiq kutgani — «Eskirgan»ga o\'tadi' : '') + '.</p>';
       $screen.innerHTML = html;
     }
 
@@ -224,7 +278,9 @@
       const cb = d.callbacks, v = d.vouchers;
       let html = '<div class="title">Yana<small>' + (isOwner ? 'Operatorlar, vaucherlar, reklama va tezkor amallar' : 'Operatorlar, vaucherlar va navbat') + '</small></div>';
       html += '<div class="group">' +
-        go('group', 'users', 'Operatorlar', d.operators ? d.operators + ' ta operator · natijalari' + (isOwner ? ' va ro\'yxat' : '') : 'ro\'yxat kiritilmagan', 'r-ops') +
+        go('group', 'users', 'Operatorlar', !d.operators ? 'ro\'yxat kiritilmagan'
+          : d.reach && d.reach.ready < d.reach.operators ? d.reach.operators + ' ta operator · ' + (d.reach.ready ? d.reach.ready + ' tasi eslatma oladi' : '⚠️ eslatma hech kimga yetmayapti')
+            : d.operators + ' ta operator · natijalari' + (isOwner ? ' va ro\'yxat' : ''), 'r-ops') +
         go('voucher', 'fileText', 'Vaucherlar', v.connected || v.total ? 'ro\'yxatda ' + v.total + ' ta odam' : 'vaucher guruhi ulanmagan', 'r-vouchers') +
         (isOwner ? go('ads', 'megaphone', 'Reklama', d.ads.connected ? 'Meta Ads: sarf, lid narxi, kimga arzon' : 'lid oqimi nazorati · Meta Ads ulanmagan', 'r-ads') : '') +
         go('history', 'phone', 'Qayta qo\'ng\'iroq', cb.total ? 'navbatda ' + cb.total + ' ta' + (cb.overdue ? ' · ' + cb.overdue + ' tasi vaqti o\'tgan' : '') : 'navbat bo\'sh', 'r-leads/queue') +
@@ -431,8 +487,9 @@
       return r;
     }
     const actions = {
-      'rl-tab': (el) => { location.hash = el.dataset.tab === 'queue' ? '#r-leads/queue' : '#r-leads'; },
-      'rl-day': (el) => { location.hash = '#r-leads/' + el.dataset.day; },
+      'rl-tab': (el) => { cache.qview = 'active'; cache.backlog = false; location.hash = el.dataset.tab === 'queue' ? '#r-leads/queue' : '#r-leads'; },
+      'rl-day': (el) => { cache.backlog = false; location.hash = '#r-leads/' + el.dataset.day; },
+      'rl-backlog': (el) => { cache.backlog = el.dataset.on === '1'; cache.status = ''; reloadLeads().catch((e) => toast(e.message)); },
       'rl-filter': (el) => { cache.status = el.dataset.key || ''; pick(el); reloadLeads().catch((e) => toast(e.message)); },
       'rl-open': (el) => guard(() => leadSheet(el.dataset.id)),
       'rl-link': () => openLink((cache.lead || {}).link),
@@ -451,6 +508,8 @@
         refreshAfterLead();
       }),
       'rl-remind': () => guard(async () => { toast('Yuborilmoqda…'); await post('api/report/leads/remind'); }),
+      'rl-share': () => shareBot(),
+      'rl-qview': (el) => { cache.qview = el.dataset.key === 'stale' ? 'stale' : 'active'; pick(el); rerender(); },
       'rm-go': (el) => { cache.viaHub = true; location.hash = '#' + el.dataset.to; },
       'rm-up': () => { if (cache.viaHub) { cache.viaHub = false; history.back(); } else location.replace('#r-more'); },
       'rm-journal': () => guard(async () => { toast('Kundalik tayyorlanmoqda…'); await post('api/report/actions/journal'); }),
@@ -493,11 +552,12 @@
     function openLeads(day, status) {  // «Bugun» ekranidan: shu kun, tanlangan filtr bilan
       cache.status = status || '';
       cache.query = '';
+      cache.backlog = false;
       location.hash = '#r-leads' + (day ? '/' + day : '');
     }
 
     return {
-      actions, forms, input, openLeads, up,
+      actions, forms, input, openLeads, up, reachCallout,
       render: { 'r-leads': renderLeads, 'r-more': renderMore, 'r-vouchers': renderVouchers, 'r-ads': renderAds },
     };
   };

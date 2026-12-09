@@ -198,6 +198,7 @@ async def seed_reports(env: Env) -> None:
     reports.now = lambda: local(WED, "16:40")
     await reports.ensure()
     await env.db.set_config("report:since", "2026-10-01T00:00:00")
+    await reports.followups.sync()  # v1.24: shundan keyingi belgilar qayta qo'ng'iroq navbatiga tushadi
     store = reports.store
     g = Group(env)
     await g.join(LEADS, "KOMMENTARIYA TA LIDLAR", status="administrator")
@@ -246,6 +247,8 @@ async def seed_reports(env: Env) -> None:
             callback = "ertaga 10:00" if status == "🤔" else None
             await store.save_analysis(row["id"], is_call=True, status=status, reason=reason, callback=callback)
     await store.commit()
+    await reports.followups.sync()
+    await seed_leads_extras(env)
     # vazifalar: turli holatlar (kutilmoqda, so'raldi, «Yo'q», javobsiz, muddati o'tgan, bajarilgan)
     office = -1004444444444
     await g.join(office, "TTA jamoasi")
@@ -284,6 +287,43 @@ async def seed_reports(env: Env) -> None:
     tuesday = WED - timedelta(days=1)
     await archive.store.save_journal(tuesday.isoformat(), await archive.journal_text(local(tuesday, "20:00")))
     await reports.check_daily(env.bot, local(tuesday, "19:05"))
+
+
+async def seed_leads_extras(env: Env) -> None:
+    """v1.24: vaucher guruhi (AI ajratgan odamlar) va Meta Ads (soxta provayder, kesimlar bilan)."""
+    from test_ads_segments_v120 import SegFake
+    from test_ads_v116 import connect
+    from test_reports import WED, person, ts
+    from test_vouchers_v114 import Vouchers, answer
+
+    reports = env.ctx.reports
+    v = Vouchers(env)
+    g_title = "TTA vaucherlar"
+    from test_reports import Group
+    from test_vouchers_v114 import VOUCHERS
+    await Group(env).join(VOUCHERS, g_title, status="administrator")
+    await reports.store.set_group_roles(VOUCHERS, ["vouchers"])
+    await reports.store.set_group_admin(VOUCHERS, True)
+    malika, sardor, nilufar = person(601, "Malika", "malika_op"), person(602, "Sardor", "sardor_op"), person(603, "Nilufar", "nilufar_op")
+    people = [
+        (malika, "10:05", {"name": "Karimova Aziza Baxtiyor qizi", "phone": "901234567", "course": "Kompyuter savodxonligi",
+                           "district": "Chilonzor", "pinfl": "31203851230045", "voucher_no": "261-190757"}),
+        (sardor, "10:40", {"name": "Toshmatov Bobur Anvar o'g'li", "phone": "937654321", "course": "Massaj", "district": "Yunusobod"}),
+        (malika, "11:20", {"name": "Rahimova Dilnoza", "phone": "998887766", "course": "Ingliz tili", "district": "Sergeli"}),
+        (nilufar, "12:10", {"name": "Aliyev Eldor Sobir o'g'li", "phone": "951112233", "course": "Excel", "district": "Olmazor"}),
+        (sardor, "13:30", {"name": "Yusupova Feruza", "phone": "909990011", "course": "Grafik dizayn", "district": "Qibray"}),
+        (malika, "14:15", {"name": "Hilola"}),
+    ]
+    posts = []
+    for user, hhmm, data in people:
+        posts.append(await v.say(user, ts(WED, hhmm), f"{data['name']} — vaucherga yuborildi"))
+        env.api.responses.append(answer("voucher", data))
+    await v.say(nilufar, ts(WED, "15:00"), "tasdiqlandi", reply=posts[0])
+    env.api.responses.append(answer("update", {"status": "approved"}))
+    await v.say(nilufar, ts(WED, "15:20"), "rad etildi, ish haqi ko'rinmayapti", reply=posts[1])
+    env.api.responses.append(answer("update", {"status": "rejected", "note": "ish haqi ko'rinmayapti"}))
+    await reports.vouchers.drain(env.bot)
+    connect(env, SegFake())
 
 
 async def main() -> None:
@@ -395,6 +435,19 @@ async def main() -> None:
                 await page.wait_for_function("!document.querySelector('.skeleton')", timeout=5000)
                 await page.wait_for_timeout(250)
                 await page.screenshot(path=str(OUT / f"{scheme}-{name}.png"))
+            # v1.24 — Lidlar (lid kartasi), «Yana» (Excel oynasi)
+            await page.goto(base + "#r-leads", timeout=15000)
+            await page.wait_for_function("!document.querySelector('.skeleton')", timeout=5000)
+            await page.click("button.row.lead >> nth=4")
+            await page.wait_for_selector(".sheet [data-action=rl-mark]")
+            await page.wait_for_timeout(350)
+            await page.screenshot(path=str(OUT / f"{scheme}-sheet-lead.png"))
+            await page.goto(base + "#r-more", timeout=15000)
+            await page.wait_for_function("!document.querySelector('.skeleton')", timeout=5000)
+            await page.click("[data-action=rm-excel]")
+            await page.wait_for_selector(".sheet form[data-form=rm-excel]")
+            await page.wait_for_timeout(350)
+            await page.screenshot(path=str(OUT / f"{scheme}-sheet-excel.png"))
             # arxiv: haftalik davr paneli
             await page.goto(base + "#r-arch", timeout=15000)
             await page.wait_for_function("!document.querySelector('.skeleton')", timeout=5000)
@@ -416,12 +469,14 @@ async def main() -> None:
     await env.close()
     compose_overview(AI_NAMES, "overview")
     compose_overview(REPORT_NAMES, "overview-report")
+    compose_overview(LEADS_NAMES, "overview-leads")
     compose_overview(ADMIN_NAMES, "overview-admin")
     print("saved to", OUT)
 
 
 REPORT_SCREENS = [("choose", None), ("r-today", "#r-today"), ("r-tasks", "#r-tasks"), ("r-ops", "#r-ops"), ("r-arch", "#r-arch"),
-                  ("r-set", "#r-set")]
+                  ("r-set", "#r-set"), ("r-leads", "#r-leads"), ("r-queue", "#r-leads/queue"), ("r-more", "#r-more"),
+                  ("r-vouchers", "#r-vouchers"), ("r-ads", "#r-ads")]
 AI_NAMES = [("home", "Bosh sahifa"), ("sheet-model", "Model tanlash"), ("history", "Tarix"), ("conversation", "Suhbat"),
             ("files", "Fayllar"), ("stats", "Xarajat"), ("admin", "Admin panel"), ("admin-ai", "AI kalitlari"),
             ("admin-ai-down", "AI · zaxirada"), ("sheet-ai-key", "AI · kalit"), ("sheet-ai-add", "AI · qo'shish")]
@@ -433,6 +488,8 @@ ADMIN_NAMES = [("admin", "Admin panel"), ("admin-server", "Server"), ("sheet-upd
 REPORT_NAMES = [("choose", "Bo'lim tanlovi"), ("r-today", "Hisobot · Bugun"), ("r-tasks", "Vazifalar"), ("r-ops", "Operatorlar"),
                 ("sheet-operator", "Operator · admin"), ("r-arch", "Arxiv"), ("sheet-period", "Arxiv · hafta"),
                 ("r-set", "Sozlamalar")]
+LEADS_NAMES = [("r-leads", "Lidlar"), ("sheet-lead", "Lid kartasi"), ("r-queue", "Qayta qo'ng'iroq"), ("r-more", "Yana"),
+               ("sheet-excel", "Excel · ixtiyoriy davr"), ("r-vouchers", "Vaucherlar"), ("r-ads", "Reklama")]
 
 
 def compose_overview(names: list[tuple[str, str]], out_name: str) -> None:

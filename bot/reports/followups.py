@@ -5,7 +5,7 @@ Manba — rp_events (reaksiyalar va tahlil qilingan izohlar), yozilish tartibida
 qo'ng'iroq shu lidning ochiq navbatini yopadi va kerak bo'lsa yangisini ochadi:
 - izohda vaqt aytilgan bo'lsa («ertaga 15:00», «dushanba», «kechqurun», «2 soatdan keyin») — o'sha vaqtga (callback);
 - aks holda statusning «qayta qo'ng'iroq» sozlamasi bo'yicha (retry: standart 🆒 — 3 soatdan keyin, 🤔 — ertasi kuni;
-  Mini App → Sozlamalar → Statuslar);
+  Mini App → Hisobotlar → Yana → Sozlamalar → Statuslar);
 - asosiy natija (👍 keladi) — navbat ochilmaydi.
 Vaqt ish vaqtiga suriladi (ish kunlari, work_start–work_end). Bir odamning 15 daqiqa ichidagi keyingi belgisi (avval
 reaksiya, keyin izoh) oldingisini almashtiradi — «bajarildi» sanalmaydi. O'rnatilgunga qadar qo'yilgan belgilar
@@ -42,6 +42,7 @@ MAX_AHEAD = timedelta(days=14)
 CHECK_EVERY = timedelta(minutes=5)
 SYNC_BATCH = 500
 SHOWN = 15
+QUEUE_LIMIT = 300  # Mini App navbat ekranidagi qatorlar (vaqti yaqinlari oldin)
 RETRY_CHOICES = (0, 60, 120, 180, 1440, 2880)  # Mini App'dagi tanlovlar (daqiqa)
 RETRY_MAX = 7 * 24 * 60
 MORNING, AFTERNOON, EVENING, DAY_TIME = time(10, 0), time(14, 0), time(17, 0), time(10, 0)
@@ -240,6 +241,10 @@ class FollowupStore(ReportStore):
         rows = await self._all("SELECT * FROM rp_followups WHERE done_at IS NULL AND cancelled = 0 ORDER BY due_at, id")
         return [_followup(r) for r in rows]
 
+    async def get(self, followup_id: int) -> Followup | None:
+        row = await self._one("SELECT * FROM rp_followups WHERE id = ?", (followup_id,))
+        return _followup(row) if row is not None else None
+
 
 class FollowupService:
     def __init__(self, reports: "ReportService") -> None:
@@ -409,6 +414,43 @@ class FollowupService:
             lines.append(f"📅 Ertaga rejada: {len(tomorrow)} ta")
         return lines
 
+    async def queue_data(self, now: datetime, *, hide: Any = str, limit: int = QUEUE_LIMIT) -> dict:
+        """v1.24 (Mini App → Lidlar → Qayta qo'ng'iroq): navbatdagi va'dalar — vaqti o'tgan, bugun, keyingi kunlar —
+        va so'nggi 7 kun natijasi. hide — rahbarga matnlardagi raqamlar yashiriladi."""
+        reports = self.reports
+        names = await reports.archive._names()
+        waiting = await self.store.waiting()
+        leads = await reports.store.leads_by_ids(f.lead_id for f in waiting)
+        moment = iso(now)
+        end_of_day = iso(datetime.combine(now.date() + timedelta(days=1), time(0), tzinfo=now.tzinfo))
+        items = []
+        for followup in waiting:
+            lead = leads.get(followup.lead_id)
+            state = "overdue" if followup.due_at <= moment else "today" if followup.due_at < end_of_day else "later"
+            items.append({
+                "id": followup.id, "lead_id": followup.lead_id, "state": state,
+                "name": hide((lead.name if lead else "") or "") or "Ism ko'rsatilmagan",
+                "course": hide(lead.course) if lead else "", "who": hide(names(followup.user_id)),
+                "kind": followup.kind, "note": hide(followup.note), "due": self._when(followup.due_at, now),
+                "since": self._when(followup.created_at, now), "reminded": bool(followup.reminded_at),
+                "notified": followup.notified,
+            })
+        week = await self.stats(now - timedelta(days=7), now, now, hide=hide)
+        return {
+            "items": items[:limit], "total": len(items), "enabled": (await reports.schedule()).followups,
+            "counts": {key: sum(1 for item in items if item["state"] == key) for key in ("overdue", "today", "later")},
+            "week": {key: week[key] for key in ("due", "done", "missed", "waiting", "not_delivered")},
+            "by_person": week["by_person"][:10],
+        }
+
+    async def drop(self, followup_id: int) -> bool:
+        """v1.24: egasi va'dani navbatdan olib tashladi (Mini App). Ochiq va'da bo'lsa — True."""
+        item = await self.store.get(followup_id)
+        if item is None or item.done_at or item.cancelled:
+            return False
+        await self.store.cancel(followup_id)
+        return True
+
     async def queue_text(self, now: datetime) -> str:
         """/qayta: o'tib ketgan va bugungi qayta qo'ng'iroqlar (odamlar bo'yicha), so'nggi 7 kun natijasi."""
         reports = self.reports
@@ -444,6 +486,6 @@ class FollowupService:
             lines.append(f"So'nggi 7 kun: {week['due']} tadan {week['done']} tasi bajarildi"
                          + (f" · bajarilmagan: {self._missed_text(week)}" if week["missed"] else ""))
         state = "yoqiq" if s.followups else "o'chiq"
-        lines += ["", f"<i>Operatorlarga eslatma: {state} (Mini App → Sozlamalar). Status bo'yicha muddatlar — "
-                      "Sozlamalar → Statuslar.</i>"]
+        lines += ["", f"<i>Operatorlarga eslatma: {state} (Mini App → Hisobotlar → Yana → Sozlamalar). Status bo'yicha "
+                      "muddatlar — Sozlamalar → Statuslar. Navbat ilovada ham: Lidlar → Qayta qo'ng'iroq.</i>"]
         return "\n".join(lines).replace("\n\n\n", "\n\n")

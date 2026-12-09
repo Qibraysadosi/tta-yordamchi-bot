@@ -1196,26 +1196,43 @@ class VoucherService:
             lines.append(f"⏳ {pending} ta vaucher xabari hali tahlil qilinmoqda")
         return lines
 
-    async def overview_text(self, now: datetime) -> str:
-        """/vaucher: bugun, shu hafta, shu oy (kalendar) va guruh holati."""
+    async def summary(self, now: datetime) -> dict:
+        """Bugun, shu hafta, shu oy (kalendar): nechta yuborildi, holat o'zgarishlari, ma'lumoti yetarli emaslar;
+        jami ro'yxat, tahlil navbati va guruhlar. /vaucher matni va Mini App «Vaucherlar» ekrani (v1.24) shundan."""
         day = now.replace(hour=0, minute=0, second=0, microsecond=0)
         week = day - timedelta(days=day.weekday())
         month = day.replace(day=1)
+        end = iso(now + timedelta(seconds=1))
+        periods = []
+        for key, title, start in (("today", "Bugun", day), ("this_week", "Shu hafta", week), ("this_month", "Shu oy", month)):
+            events = await self.store.events_between(iso(start), end)
+            changes = Counter(e["event"] for e in events if e["event"] != "sent")
+            weak = sum(1 for e in await self.store.events_between(iso(start), end, counted=False) if e["event"] == "sent")
+            periods.append({"key": key, "label": title, "sent": sum(1 for e in events if e["event"] == "sent"),
+                            "changes": [{"status": s, "label": status_text(s), "count": changes[s]}
+                                        for s in STATUSES if changes.get(s)],
+                            "weak": weak})
+        groups = await self.groups()
+        return {"periods": periods, "total": await self.store.voucher_total(counted=True),
+                "weak_total": await self.store.voucher_total(counted=False), "pending": await self.store.pending_count(),
+                "connected": bool(groups),
+                "groups": [{"title": g.title or str(g.chat_id), "is_admin": g.is_admin} for g in groups]}
+
+    async def overview_text(self, now: datetime) -> str:
+        """/vaucher: bugun, shu hafta, shu oy (kalendar) va guruh holati."""
+        month = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         lines = ["📄 <b>Vaucherlar</b>", ""]
         groups = await self.groups()
         if not groups:
             lines.append("Vaucher guruhi hali ulanmagan: botni guruhga qo'shing (admin qiling) va «📄 Vaucherlar» deb "
                          "belgilang — /guruhlar.")
         end = iso(now + timedelta(seconds=1))
-        for title, start in (("Bugun", day), ("Shu hafta", week), ("Shu oy", month)):
-            events = await self.store.events_between(iso(start), end)
-            sent = sum(1 for e in events if e["event"] == "sent")
-            changes = Counter(e["event"] for e in events if e["event"] != "sent")
-            extra = "".join(f" · {status_text(s)} {changes[s]}" for s in STATUSES if changes.get(s))
-            weak = sum(1 for e in await self.store.events_between(iso(start), end, counted=False) if e["event"] == "sent")
-            if weak:
-                extra += f" · {WEAK_LABEL}: {weak} ta"
-            lines.append(f"{title}: <b>{sent}</b> ta yuborildi{extra}")
+        summary = await self.summary(now)
+        for period in summary["periods"]:
+            extra = "".join(f" · {change['label']} {change['count']}" for change in period["changes"])
+            if period["weak"]:
+                extra += f" · {WEAK_LABEL}: {period['weak']} ta"
+            lines.append(f"{period['label']}: <b>{period['sent']}</b> ta yuborildi{extra}")
         events = await self.store.events_between(iso(month), end)
         names = await self._names()
         who = Counter(sender_of(names, e) for e in events if e["event"] == "sent")
@@ -1230,12 +1247,12 @@ class VoucherService:
             if found["by_operator"]:
                 line += " (" + ", ".join(f"{html.escape(n)} {c}" for n, c in found["by_operator"].most_common(5)) + ")"
             lines.append(line + f" · boshqa manbadan: {len(sent_month) - found['count']}")
-        weak_total = await self.store.voucher_total(counted=False)
-        lines.append(f"Jami ro'yxatda: {await self.store.voucher_total(counted=True)} ta odam"
+        weak_total = summary["weak_total"]
+        lines.append(f"Jami ro'yxatda: {summary['total']} ta odam"
                      + (f" · {WEAK_LABEL}: {weak_total} ta" if weak_total else ""))
         if weak_total:
             lines.append(f"<i>{WEAK_LABEL} — {WEAK_WHY}.</i>")
-        pending = await self.store.pending_count()
+        pending = summary["pending"]
         if pending:
             lines.append(f"⏳ Tahlil navbatida: {pending} ta xabar")
         for group in groups:

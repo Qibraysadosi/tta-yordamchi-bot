@@ -20,9 +20,10 @@ from typing import TYPE_CHECKING, Any
 from ..instabot import InstabotError
 from ..meta_ads import MetaAdsError
 from ..prompt import WEEKDAYS, uz_date
-from . import insights, vouchers
+from . import insights, leadlist, vouchers
 from .excel import format_phone, hide_numbers, mask_phone
 from .insights import InsightError
+from .leadlist import norm as _norm
 from .leads import message_link
 from .stats import (
     OTHER,
@@ -38,7 +39,7 @@ from .stats import (
     week_of,
 )
 from .store import iso
-from .tasks import CANCELLED, DONE, EVENT_LABELS, OPEN, Task, due_label, from_iso, repeat_label
+from .tasks import CANCELLED, DONE, EVENT_LABELS, OPEN, Task, due_label, repeat_label
 
 if TYPE_CHECKING:
     from .service import ReportService
@@ -53,10 +54,9 @@ STATUS_TEXT = {"report_send": "📤 Hisobot tayyorlanmoqda…", "bot_status": "�
 PERIODS = ("today", "yesterday", "this_week", "last_week", "this_month", "last_month", "day", "range")
 LEADS_LIMIT, LEADS_MAX = 30, 100
 TASKS_LIMIT, TASKS_MAX = 20, 100
-COMMENT_LIMIT = 200
+COMMENT_LIMIT = leadlist.COMMENT_LIMIT
 MAX_DAYS = 400  # oraliq so'rovi: shundan uzun davr bo'lmaydi
 ANALYZE_BATCHES = 2  # javobdan oldin tahlil kutayotgan izohlar (narxi juda kam)
-_APOS = str.maketrans({c: "'" for c in "ʻʼ‘’`´"})
 STATE_TEXT = {
     "waiting": "⏳ muddati kelmagan", "overdue": "🔴 muddati o'tdi", "asked": "🔔 so'raldi, javob kutilmoqda",
     "no": "❌ «Yo'q» dedi", "silent": "⚠️ javob bermadi", "done": "✅ bajarildi", "cancelled": "🗑 bekor qilingan",
@@ -110,18 +110,6 @@ _PERIOD_PROPS: dict[str, Any] = {
 
 class ReportToolError(Exception):
     """Model'ga «error» sifatida qaytadi — u foydalanuvchiga tushuntiradi."""
-
-
-def _voucher_text(row: dict | None, tz: Any) -> str | None:
-    """v1.17: lid vaucherga yetgan bo'lsa — «📤 yuborildi 23.10» (holati va yozilgan sana)."""
-    if not row:
-        return None
-    sent = from_iso(row["created_at"], tz)
-    return f"{vouchers.status_text(row['status'])} (vaucher guruhida {sent:%d.%m})" if sent else vouchers.status_text(row["status"])
-
-
-def _norm(text: str | None) -> str:
-    return " ".join(str(text or "").translate(_APOS).lower().lstrip("@").split())
 
 
 def _matches(query: str, *candidates: str | None) -> bool:
@@ -460,19 +448,14 @@ class ReportTools:
         window, s, now = await self._prepare(args)
         reports = self.reports
         store = reports.store
-        ov = await overview_between(store, s, window.start, window.end, now, window.days[-1] if window.days else None)
-        outcome = ov if ov.live else await overview_between(store, s, window.start, now, now)  # natija — hozirgi holat
+        # v1.24: yig'ish va saralash — leadlist (Mini App «Lidlar» ekrani bilan bitta mantiq)
+        found = await leadlist.collect(reports, window.start, window.end, s, now,
+                                       day=window.days[-1] if window.days else None)
+        ov, name_of = found.ov, found.name_of
         wanted = self._status_filter(str(args.get("status") or ""), ov)
         operator = str(args.get("operator") or "").strip()
         course = _norm(args.get("course"))
         search = _norm(args.get("search"))
-        # Raqam bo'yicha qidiruv — faqat egasiga: rahbar raqam bo'laklarini so'rab, yashirilgan raqamni tiklay olmasin
-        digits = "" if self.masked else re.sub(r"\D", "", search)
-        new = await store.leads_between(iso(window.start), iso(min(window.end, now)))
-        ids = set(ov.lead_status) | {lead.id for lead in new}
-        leads = await store.leads_by_ids(ids)
-        notes = await reports.archive.store.lead_notes(ids)
-        name_of = await reports.archive._names()
         labels = self._labels(ov)
         matching: set[int] | None = None
         if operator:  # ism yoki @username bo'yicha; bu davrda lid belgilaganlar orasidan
@@ -486,23 +469,15 @@ class ReportTools:
                 raise ReportToolError(f"«{operator}» bu davrda lid belgilamagan. Belgilaganlar: "
                                       + (", ".join(known[:30]) or "yo'q"))
         rows = []
-        from .funnel import people_for_leads  # noqa: PLC0415 — funnel → vouchers (aylanma import bo'lmasin)
-
-        vouchers_of = await people_for_leads(reports, leads.values())  # v1.17: lid vaucherga yetganmi
-        for lead in sorted(leads.values(), key=lambda item: (item.created_at or "", item.id)):
-            status = outcome.lead_status.get(lead.id)
+        for entry in found.entries:  # tushgan vaqti tartibida
+            lead, status, note = entry.lead, entry.status, entry.note
             if wanted and status not in wanted:
                 continue
-            touched_by = ov.lead_people.get(lead.id, [])
-            if matching is not None and not matching.intersection(touched_by):
+            if matching is not None and not matching.intersection(entry.touched_by):
                 continue
-            if course and course not in _norm(lead.course):
+            # raqam bo'yicha qidiruv — faqat egasiga; rahbarga ism ham raqamsiz ko'rinishda solishtiriladi (leadlist.fits)
+            if not leadlist.fits(lead, course=course, search=search, masked=self.masked):
                 continue
-            # rahbarga: ism ham raqamsiz ko'rinishda solishtiriladi (ism ichidagi raqam bo'laklari bilan taxmin qilib bo'lmasin)
-            if search and not (search in _norm(self._hide(lead.name))
-                               or (len(digits) >= 3 and digits in re.sub(r"\D", "", lead.phones))):
-                continue
-            note = notes.get(lead.id) or {}
             created = reports.tasks.local(lead.created_at)
             phones = [p for p in lead.phones.split(",") if p]
             item = {
@@ -512,11 +487,11 @@ class ReportTools:
                 "age": self._hide(lead.age) or None, "district": self._hide(lead.district) or None,
                 "course": self._hide(lead.course) or None,
                 "status": f"{status} {labels.get(status, '')}".strip() if status else "belgilanmagan",
-                "marked_by": ", ".join(self._hide(name_of(uid)) for uid in outcome.lead_people.get(lead.id, [])) or None,
+                "marked_by": ", ".join(self._hide(name_of(uid)) for uid in entry.marked_by) or None,
                 "last_comment": self._hide(" ".join(str(note.get("text") or "").split()))[:COMMENT_LIMIT] or None,
                 "callback": self._hide(note.get("callback") or "") or None,
                 "reason": self._hide(note.get("reason") or "") or None,
-                "voucher": _voucher_text(vouchers_of.get(lead.id), reports.tz),
+                "voucher": leadlist.voucher_text(entry.voucher, reports.tz),
                 "link": message_link(lead.chat_id, lead.message_id),
             }
             rows.append({k: v for k, v in item.items() if v is not None})

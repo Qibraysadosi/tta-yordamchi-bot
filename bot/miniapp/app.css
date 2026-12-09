@@ -535,3 +535,55 @@ a { color: var(--link); }
   font-size: 12px; color: var(--hint); text-align: center; padding: 7px 12px; border-top: 1px solid var(--sep);
   background: color-mix(in srgb, var(--text) 4%, transparent);
 }
+
+/* --- v1.24: Hisobotlar → Lidlar, navbat, Vaucherlar, Reklama --- */
+.filters {
+  display: flex; gap: 6px; overflow-x: auto; margin: 0 calc(-1 * var(--gutter)) 10px; padding: 2px var(--gutter);
+  scrollbar-width: none; -webkit-overflow-scrolling: touch;
+}
+.filters::-webkit-scrollbar { display: none; }
+.fchip {
+  flex: none; border: 0; border-radius: 999px; padding: 7px 12px; font-size: 14px; white-space: nowrap;
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow);
+}
+.fchip b { font-weight: 600; color: var(--hint); margin-left: 2px; font-variant-numeric: tabular-nums; }
+.fchip.on { background: var(--accent); color: var(--accent-text); }
+.fchip.on b { color: inherit; opacity: 0.85; }
+.fchip:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
+.row.lead { align-items: flex-start; }
+.row.lead .tile, .row.lead .avatar { margin-top: 2px; }
+.row.lead .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row.lead .sub.who {
+  white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  overflow-wrap: anywhere; color: color-mix(in srgb, var(--text) 78%, var(--hint));
+}
+.row.lead .sub.who.warn { color: #b45309; }
+:root[data-theme="dark"] .row.lead .sub.who.warn { color: #fbbf24; }
+.row.lead .avatar + .body { margin-left: -4px; }
+.row .when { flex: none; margin-left: 4px; font-size: 13px; color: var(--hint); font-variant-numeric: tabular-nums; white-space: nowrap; padding-top: 3px; }
+.row .when.bad { color: var(--bad); font-weight: 600; }
+.tile.none { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--hint); }
+.hero .stat[role="button"] { cursor: pointer; border-radius: 8px; }
+.hero .stat[role="button"]:active { opacity: 0.7; }
+.hero .stat[role="button"] .k::after { content: " ›"; opacity: 0.7; }
+.stat-tile.alarm .v { color: var(--bad); }
+.hist.ev span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.hist.ev.dim { opacity: 0.55; }
+.hist .quote {
+  margin-top: 4px; padding-left: 9px; border-left: 2px solid var(--sep); color: color-mix(in srgb, var(--text) 78%, var(--hint));
+  font-size: 13.5px; line-height: 1.4;
+}
+.hist .quote.plain { border-left: 0; padding-left: 0; color: var(--hint); }
+.hist i { font-style: normal; color: var(--hint); }
+.hist a { color: var(--link); text-decoration: none; }
+.hist .x { background: none; border: 0; padding: 0 0 0 6px; color: var(--hint); vertical-align: -5px; }
+.hist .x .ic { width: 18px; height: 18px; }
+.adrow { padding: 11px 12px; }
+.adrow + .adrow { border-top: 1px solid var(--sep); }
+.adrow .top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 15px; }
+.adrow .sum { font-weight: 700; font-variant-numeric: tabular-nums; }
+.adrow .status-line { margin-top: 4px; }
+.adrow .status-line b { color: var(--text); font-weight: 600; }
+.hbar.seg-row .name { width: 96px; font-size: 13.5px; }
+.hbar.seg-row .num { width: auto; min-width: 104px; font-size: 13px; }
+.option .tile.none .ic { width: 17px; height: 17px; }

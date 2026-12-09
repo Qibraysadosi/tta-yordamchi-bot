@@ -546,6 +546,87 @@ class AdsService:
                 data["error"] = "Meta hozir javob bermayapti — birozdan keyin qayta oching"
         return data
 
+    # ------------------------------------------------------------------ Mini App → Reklama (v1.24)
+    @staticmethod
+    def _priced(data: dict, currency: str) -> dict:
+        """Davr xulosasi + tayyor matnlar (pul birligi qoidalari bilan): sarf va har natija narxi."""
+        item = dict(data, spend_text=money(data["spend"], currency))
+        for key in ("cost_per_meta_lead", "cost_per_our_lead", "cost_per_main_result", "cost_per_voucher"):
+            if data.get(key) is not None:
+                item[key + "_text"] = money(data[key], currency)
+        return item
+
+    async def web_overview(self, now: datetime) -> dict:
+        """/reklama dagi ma'lumot tuzilgan ko'rinishda: lid oqimi, kabinet, davrlar (bugun, kecha, 7 va 30 kun),
+        kampaniyalar (7 kun), muammoli reklamalar. Kesimlar alohida so'raladi — web_segments (sekinroq)."""
+        schedule = await self.reports.schedule()
+        data: dict[str, Any] = {"connected": self.connected, "watch": await self.reports.watch.status(now),
+                                "alerts": schedule.ads_alerts, "problem": self.ctx.settings.meta_problem}
+        if not self.connected:
+            return data
+        try:
+            account = await self.account()
+            cur = account.currency
+            main = next((st for st in await self.reports.store.statuses() if st.positive), None)
+            today = now.date()
+            data["account"] = {"name": account.name, "status": account.status_label, "active": account.active,
+                               "currency": cur}
+            share = account.cap_share
+            if share is not None:
+                data["account"]["cap_used"] = round(share * 100)
+            data["main"] = {"emoji": main.emoji, "label": main.label} if main is not None else None
+            periods = []
+            for key, label, first, last in (
+                    ("today", "Bugun", today, today),
+                    ("yesterday", "Kecha", today - timedelta(days=1), today - timedelta(days=1)),
+                    ("7d", "7 kun", today - timedelta(days=6), today), ("30d", "30 kun", today - timedelta(days=29), today)):
+                periods.append({"key": key, "label": label, **self._priced(await self.summary(first, last, now), cur)})
+            data["periods"] = periods
+            campaigns = sorted(await self.insights("campaign", today - timedelta(days=6), today), key=lambda r: -r.spend)
+            data["campaigns"] = [
+                {"name": r.name or "—", "spend_text": money(r.spend, cur), "meta_leads": r.leads,
+                 "cost_text": money(r.cpl, cur) if r.cpl is not None else None}
+                for r in campaigns[:8] if r.spend or r.leads]
+            data["problems"] = [_object(obj) for obj in (await self.problems())[:PROBLEMS_SHOWN]]
+            data["tz_note"] = self._tz_note(account)
+        except MetaAdsError as exc:
+            data["error"] = str(exc)
+        return data
+
+    async def web_segments(self, days: int, now: datetime) -> dict:
+        """«Kimga arzon»: kesimlar (yosh, jins, joylashuv, hudud, soat) — sarf ulushi, Meta lidlari va lid narxi;
+        eng arzoni / qimmati (kamida MIN_LEADS lidli kesimlar orasida) belgilanadi."""
+        days = max(1, min(days, SEGMENT_MAX_DAYS))
+        last = now.date()
+        first = last - timedelta(days=days - 1)
+        data: dict[str, Any] = {"days": days, "min_leads": MIN_LEADS, "groups": []}
+        if not self.connected:
+            return data
+        try:
+            cur = (await self.account()).currency
+            found, error = await self.segment_rows(COMPACT_KINDS, first, last)
+            if error:
+                data["error"] = error
+            for kind in COMPACT_KINDS:
+                if kind not in found:
+                    continue
+                hourly = kind == "hour"
+                items = segments(hour_blocks(found[kind]) if hourly else found[kind], by_time=hourly, detailed=False)
+                if not items:
+                    continue
+                best, worst = cheapest(items)
+                limit = REGION_TOP if kind == "region" else len(items) if hourly else SEGMENT_TOP
+                data["groups"].append({
+                    "kind": kind, "label": BREAKDOWN_LABELS[kind].capitalize(), "more": max(0, len(items) - limit),
+                    "items": [{"segment": item["segment"], "spend_text": money(item["spend"], cur),
+                               "share": item.get("spend_share_pct", 0), "meta_leads": item["meta_leads"],
+                               "cost_text": self._cost(item, cur), "ctr": item.get("ctr_pct"),
+                               "best": item is best, "worst": item is worst} for item in items[:limit]],
+                })
+        except MetaAdsError as exc:
+            data["error"] = str(exc)
+        return data
+
     # ------------------------------------------------------------------ kunlik tavsiya va AI suhbati
     @staticmethod
     def _segment_digest(kind: str, rows: list[InsightRow]) -> list[dict]:

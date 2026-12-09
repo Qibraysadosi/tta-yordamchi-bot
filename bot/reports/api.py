@@ -9,7 +9,7 @@ import logging
 import re
 import time
 from datetime import date, datetime, timedelta
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from aiogram.exceptions import TelegramAPIError, TelegramForbiddenError
 from aiohttp import web
@@ -144,6 +144,10 @@ class ReportAPI:
         add("GET", "/api/report/archive", self.archive_list)
         add("GET", "/api/report/archive/{key}", self.archive_detail)
         add("POST", "/api/report/archive/{key}/send", self.archive_send)
+        from .leadapi import LeadAPI  # noqa: PLC0415 — leadapi shu moduldagi yordamchilardan foydalanadi
+
+        self.leads = LeadAPI(self)  # v1.24: lidlar, navbat, vaucherlar, reklama, tezkor amallar
+        self.leads.routes(add)
 
     async def _body(self, request: web.Request) -> dict:
         try:
@@ -664,28 +668,45 @@ class ReportAPI:
         if period is None:
             return _error("Davr topilmadi", 404, "not_found")
         uid = request[self.uid_key]
-        if uid in self._building:
-            return _error("Fayl tayyorlanmoqda — bir oz kuting.", 429, "busy")
-        if time.monotonic() - self._sent_at.get(uid, -SEND_COOLDOWN) < SEND_COOLDOWN:
-            return _error("Fayl hozirgina yuborildi — chatni tekshiring yoki birozdan keyin qayta urining.", 429, "too_fast")
         owner = bool(request[self.access_key].get("owner"))
+
+        async def send() -> None:
+            await service.archive.send_to(self.bot, uid, *period, service.now(), masked=not owner)
+
+        failed = await self._deliver(uid, send, cooldown=True)
+        return failed or _json({"ok": True, "masked": not owner})
+
+    async def _deliver(self, uid: int, send: Callable[[], Awaitable[Any]], *, what: str = "Fayl", cooldown: bool = False,
+                       passthrough: tuple[type[BaseException], ...] = ()) -> web.Response | None:
+        """So'ragan odamning botdagi chatiga yuborish (Excel, kundalik): bir odam bir vaqtda bittasini oladi, Telegram
+        xatolari tushunarli javobga aylanadi. Muvaffaqiyatli — None; xato — tayyor javob. cooldown — fayl har so'rovda
+        qaytadan yasaladi, shuning uchun SEND_COOLDOWN da bir marta. passthrough — chaqiruvchi o'zi tushuntiradigan
+        xatolar (masalan, davr noto'g'ri)."""
+        if uid in self._building:
+            return _error(f"{what} tayyorlanmoqda — bir oz kuting.", 429, "busy")
+        if cooldown and time.monotonic() - self._sent_at.get(uid, -SEND_COOLDOWN) < SEND_COOLDOWN:
+            return _error(f"{what} hozirgina yuborildi — chatni tekshiring yoki birozdan keyin qayta urining.", 429,
+                          "too_fast")
         self._building.add(uid)  # bir odam bir vaqtda bitta faylni yasaydi
         try:
-            await service.archive.send_to(self.bot, uid, *period, service.now(), masked=not owner)
+            await send()
+        except passthrough:
+            raise
         except TelegramForbiddenError:
             return _error("Bot sizga yoza olmaydi: botni oching va /start bosing, keyin qayta urinib ko'ring.", 409,
                           "blocked")
         except TelegramAPIError as exc:
-            log.warning("Excel yuborilmadi: %s", exc)
-            return _error("Fayl yuborilmadi: Telegram bilan aloqa yo'q. Birozdan keyin qayta urinib ko'ring.", 502,
+            log.warning("%s yuborilmadi: %s", what, exc)
+            return _error(f"{what} yuborilmadi: Telegram bilan aloqa yo'q. Birozdan keyin qayta urinib ko'ring.", 502,
                           "send_failed")
         except Exception:  # noqa: BLE001 — xato foydalanuvchiga tushunarli, tafsiloti logda
-            log.exception("Excel tayyorlanmadi (%s)", request.match_info["key"])
-            return _error("Faylni tayyorlab bo'lmadi. Birozdan keyin qayta urinib ko'ring.", 500, "build_failed")
+            log.exception("%s tayyorlanmadi (%s)", what, uid)
+            return _error(f"{what}ni tayyorlab bo'lmadi. Birozdan keyin qayta urinib ko'ring.", 500, "build_failed")
         finally:
             self._building.discard(uid)
-        self._sent_at[uid] = time.monotonic()  # faqat muvaffaqiyatli yuborilgandan keyin
-        return _json({"ok": True, "masked": not owner})
+        if cooldown:
+            self._sent_at[uid] = time.monotonic()  # faqat muvaffaqiyatli yuborilgandan keyin
+        return None
 
     async def _period(self, key: str) -> tuple[str, date, date] | None:
         """Kalit → davr; faqat kuzatish boshlangandan bugungacha bo'lgan davrlar (boshqasi — topilmadi)."""

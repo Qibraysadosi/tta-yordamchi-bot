@@ -1,5 +1,6 @@
 /* TTA Yordamchi Mini App — «Hisobotlar» bo'limi (call center). API: bot/reports/api.py
-   app.js uni window.TTAReport(App) bilan ulaydi: ekranlar, tugma amallari, formalar va tumblerlar shu yerda. */
+   app.js uni window.TTAReport(App) bilan ulaydi: ekranlar, tugma amallari, formalar va tumblerlar shu yerda.
+   v1.24: Lidlar, qayta qo'ng'iroq navbati, «Yana», Vaucherlar va Reklama — leads.js (window.TTALeads), shu yerda qo'shiladi. */
 (function () {
   'use strict';
   const DAYS = ['Du', 'Se', 'Ch', 'Pa', 'Ju', 'Sh', 'Ya'];
@@ -40,13 +41,19 @@
     const cache = {};
     const owner = () => !!(state.me && state.me.user && state.me.user.is_owner);
 
+    // parent — «Yana» ichidagi ekran: pastki menyuda ko'rinmaydi (app.js renderTabs), manzili ishlayveradi
     const TABS = [
       { id: 'r-today', label: 'Bugun', icon: 'chart' },
+      { id: 'r-leads', label: 'Lidlar', icon: 'inbox' },
       { id: 'r-tasks', label: 'Vazifalar', icon: 'listCheck' },
-      { id: 'r-ops', label: 'Operatorlar', icon: 'users' },
       { id: 'r-arch', label: 'Arxiv', icon: 'archive' },
-      { id: 'r-set', label: 'Sozlamalar', icon: 'sliders', owner: true },
+      { id: 'r-more', label: 'Yana', icon: 'more' },
+      { id: 'r-ops', label: 'Operatorlar', icon: 'users', parent: 'r-more' },
+      { id: 'r-vouchers', label: 'Vaucherlar', icon: 'fileText', parent: 'r-more' },
+      { id: 'r-ads', label: 'Reklama', icon: 'megaphone', parent: 'r-more', owner: true },
+      { id: 'r-set', label: 'Sozlamalar', icon: 'sliders', parent: 'r-more', owner: true },
     ];
+    const LEADS_ONLY = ['r-leads', 'r-more', 'r-vouchers', 'r-ads'];  // leads.js ekranlari
 
     // ---------------------------------------------------------- yordamchilar
     function avatar(name) {
@@ -108,6 +115,9 @@
     }
 
     // ---------------------------------------------------------- BUGUN
+    function toLeads(d, status) {  // v1.24: ko'rsatkich bosilsa — o'sha kunning lidlari (kerakli filtr bilan)
+      return more ? ' role="button" data-action="r-leads-go" data-day="' + esc(d.day) + '" data-status="' + status + '"' : '';
+    }
     async function renderToday(live) {
       $screen.innerHTML = '<div class="title">Hisobot</div>' + skeleton(5);
       const d = await api('api/report/overview' + (state.param ? '?day=' + encodeURIComponent(state.param) : ''));
@@ -133,8 +143,8 @@
         '<div class="big">' + calls + ' <small>ta lidga qo\'ng\'iroq</small></div>' +
         '<div class="chips">' + d.columns.filter((c) => all[c]).map((c) => '<span class="chip" title="' + esc(labels[c] || '') + '">' + esc(c) + ' <b>' + all[c] + '</b> ' + esc(labels[c] || '') + '</span>').join('') +
         (calls ? '' : '<span class="chip off">hali natija yo\'q</span>') + '</div>' +
-        '<div class="foot"><div class="stat"><div class="k">Yangi lidlar</div><div class="v">' + d.leads.new + '</div></div>' +
-        '<div class="stat"><div class="k">Belgilanmagan</div><div class="v">' + d.leads.unmarked + '</div></div>' +
+        '<div class="foot"><div class="stat"' + toLeads(d, '') + '><div class="k">Yangi lidlar</div><div class="v">' + d.leads.new + '</div></div>' +
+        '<div class="stat"' + toLeads(d, 'unmarked') + '><div class="k">Belgilanmagan</div><div class="v">' + d.leads.unmarked + '</div></div>' +
         (pos ? '<div class="stat"><div class="k">' + esc(pos.emoji + ' ' + pos.label) + '</div><div class="v">' + share + '%</div></div>' : '') +
         '</div></div>' +
         '<div class="period-nav"><button class="pill" data-action="r-day" data-day="' + esc(d.prev) + '" aria-label="Oldingi kun">' + icon('chevronLeft') + '</button>' +
@@ -148,14 +158,14 @@
       html += '<div class="section"><div class="section-h">Operatorlar' + (d.has_operator_list ? '' : ' · ro\'yxat kiritilmagan') + '</div>';
       html += d.rows.length ? '<div class="group">' + d.rows.map((r) => opRow(d, r, 'none')).join('') + '</div>'
         : '<div class="group">' + emptyState('phone', 'Hali qo\'ng\'iroq yo\'q', 'Operatorlar lidlarga reaksiya yoki izoh qoldirgach, shu yerda ko\'rinadi.') + '</div>';
-      if (!d.has_operator_list && d.role === 'owner') html += '<p class="note">Operatorlar ro\'yxati bo\'sh — reaksiya yoki izoh qoldirgan hamma sanalmoqda. Ro\'yxat: Operatorlar → Qo\'shish.</p>';
+      if (!d.has_operator_list && d.role === 'owner') html += '<p class="note">Operatorlar ro\'yxati bo\'sh — reaksiya yoki izoh qoldirgan hamma sanalmoqda. Ro\'yxat: Yana → Operatorlar → Qo\'shish.</p>';
       html += '</div>';
       html += extraSections(d, d.role === 'owner' ? 'r-extra' : 'none', false);
       const courses = d.courses.filter((c) => c.total);
       if (courses.length) {
         const max = Math.max(...courses.map((c) => c.total));
         html += '<div class="section"><div class="section-h">Kurslar bo\'yicha' + (pos ? ' · ' + esc(pos.emoji) + ' / jami' : '') + '</div><div class="group">' +
-          courses.map((c) => hbar(esc(c.course), c.total, max, (pos ? c.positive + ' / ' : '') + c.total)).join('') + '</div></div>';
+          courses.map((c) => hbar(esc(c.course.charAt(0).toUpperCase() + c.course.slice(1)), c.total, max, (pos ? c.positive + ' / ' : '') + c.total)).join('') + '</div></div>';
       }
       if (d.reasons.length) {
         const max = Math.max(...d.reasons.map((r) => r.count));
@@ -163,7 +173,10 @@
           d.reasons.map((r) => hbar(esc(r.label), r.count, max)).join('') + '</div></div>';
       }
       const facts = [row('chat', 'comment', 'Izohlar', 'AI o\'qib tahlil qiladi', value(d.comments + ' ta'), 'none')];
-      if (d.callbacks) facts.push(row('history', 'phone', 'Qayta qo\'ng\'iroq', 'izohda vaqt aytilgan lidlar', value(d.callbacks + ' ta'), 'none'));
+      if (d.callbacks) {
+        facts.push(more ? row('history', 'phone', 'Qayta qo\'ng\'iroq', 'izohda vaqt aytilgan lidlar', value(d.callbacks + ' ta') + chev(), 'r-goto', 'data-to="r-leads/queue"')
+          : row('history', 'phone', 'Qayta qo\'ng\'iroq', 'izohda vaqt aytilgan lidlar', value(d.callbacks + ' ta'), 'none'));
+      }
       if (d.conflicts) facts.push(row('mode', 'alert', 'Ziddiyat', 'reaksiya va izoh mos emas', value(d.conflicts + ' ta'), 'none'));
       if (d.pending) facts.push(row('think', 'clock', 'Tahlil kutilmoqda', 'bir necha daqiqada tayyor', value(d.pending + ' ta'), 'none'));
       html += '<div class="section"><div class="section-h">Izohlar</div><div class="group">' + facts.join('') + '</div></div>';
@@ -205,7 +218,7 @@
         f === 'open' ? 'Ochiq vazifa yo\'q' : 'Hali yo\'q',
         f === 'open' ? 'Vazifa berish: «#vazifa @username nima qilish kerak, qachongacha» — guruhda yoki botga lichkada.' : '')) + '</div></div>';
       html += '<p class="note">' + (!d.has_group && isOwner
-        ? '⚠️ «📋 Vazifalar» guruhi belgilanmagan — «Bajardingizmi?» so\'rovlari yuborilmaydi. Sozlamalar → Guruhlar.'
+        ? '⚠️ «📋 Vazifalar» guruhi belgilanmagan — «Bajardingizmi?» so\'rovlari yuborilmaydi. Yana → Sozlamalar → Guruhlar.'
         : 'Muddatida bot guruhda ijrochini belgilab «Bajardingizmi?» deb so\'raydi: «Yo\'q» — 3 soatdan, javobsiz — 2 soatdan keyin yana; 3 marta javobsiz — rahbarga xabar.') + '</p>';
       $screen.innerHTML = html;
     }
@@ -247,15 +260,15 @@
         html += '<div class="section"><div class="section-h">Kundaliklar</div><div class="group">' + (d.items.length
           ? d.items.map((it) => row('journal', 'fileText', esc(it.label), it.sent_label ? 'yuborildi ' + esc(it.sent_label) : '', chev(), 'r-journal', 'data-key="' + esc(it.key) + '"')).join('')
           : emptyState('fileText', 'Hali kundalik yo\'q', sc.journal_enabled ? 'Kundalik har ish kuni ' + sc.journal_time + ' da sizga lichkada keladi.'
-            : 'Kundalik o\'chiq — Sozlamalar → Kundalik va Excel.')) + '</div></div>';
-        note = 'Kundalik faqat sizga ko\'rinadi: kunning raqamlari va vazifalar. Hozirgi holat — botda /kundalik.';
+            : 'Kundalik o\'chiq — Yana → Sozlamalar → Kundalik va Excel.')) + '</div></div>';
+        note = 'Kundalik faqat sizga ko\'rinadi: kunning raqamlari va vazifalar. Hozirgi holat — Yana → Kundalik.';
       } else if (k === 'advice') {
         html += '<div class="section"><div class="section-h">Kunlik tavsiyalar</div><div class="group">' + (d.items.length
           ? d.items.map((it) => row('advice', 'sparkles', esc(it.label), (it.interim ? 'hozirgi holat · ' : '') + esc(it.model) +
             (it.sent_label ? ' · yuborildi ' + esc(it.sent_label) : ''), chev(), 'r-advice', 'data-key="' + esc(it.key) + '"')).join('')
-          : emptyState('sparkles', 'Hali tavsiya yo\'q', sc.advice_enabled ? 'AI tavsiyasi har ish kuni ' + sc.advice_time + ' da sizga lichkada keladi. Hozir olish — botda /tavsiya.'
-            : 'Kunlik tavsiya o\'chiq — Sozlamalar → Kunlik tavsiya.')) + '</div></div>';
-        note = 'Faqat sizga ko\'rinadi. ' + d.advice_model + ' kun natijalari, lidlar, yozishmalar, vaucher va vazifalarni ko\'rib, nimani yaxshilashni yozadi. Hozir olish — botda /tavsiya.';
+          : emptyState('sparkles', 'Hali tavsiya yo\'q', sc.advice_enabled ? 'AI tavsiyasi har ish kuni ' + sc.advice_time + ' da sizga lichkada keladi. Hozir olish — Yana → AI tavsiya.'
+            : 'Kunlik tavsiya o\'chiq — Yana → Sozlamalar → Kunlik tavsiya.')) + '</div></div>';
+        note = 'Faqat sizga ko\'rinadi. ' + d.advice_model + ' kun natijalari, lidlar, yozishmalar, vaucher va vazifalarni ko\'rib, nimani yaxshilashni yozadi. Hozir olish — Yana → AI tavsiya.';
       } else {
         const weekly = k === 'weekly';
         const on = weekly ? sc.weekly_enabled : sc.monthly_enabled;
@@ -263,7 +276,7 @@
           d.items.map(periodRow).join('') + '</div></div>';
         note = on ? (weekly ? 'Har dushanba ' : 'Har oyning 1-sanasi ') + sc.excel_time + ' da o\'tgan ' + (weekly ? 'hafta' : 'oy') + ' Excel\'i ' +
           (d.leaders_group ? 'rahbarlar guruhiga (telefon raqamlari yashirilgan)' + (isOwner ? ' va sizga (to\'liq)' : '') : 'sizga') + ' keladi.'
-          : 'Avtomatik yuborish o\'chiq' + (isOwner ? ' — Sozlamalar → Kundalik va Excel.' : '.');
+          : 'Avtomatik yuborish o\'chiq' + (isOwner ? ' — Yana → Sozlamalar → Kundalik va Excel.' : '.');
       }
       $screen.innerHTML = html + '<p class="note">' + esc(note) + '</p>';
     }
@@ -304,7 +317,7 @@
       let html = '<h3 class="sheet-title">Meta Ads</h3>';
       if (ads.connected && !ads.error) {
         html += '<p class="sheet-sub">' + esc(ads.account || '') + ' · ' + esc(ads.status || '') + ' · ' + esc(ads.currency || '') + '</p>' +
-          '<p class="note">Sarf, lid, «keladi» va vaucher narxi, kampaniyalar — botda /reklama, kundalikda va kunlik tavsiyada. ' +
+          '<p class="note">Sarf, lid, «keladi» va vaucher narxi, kampaniyalar, kimga arzon — Yana → Reklama, kundalikda va kunlik tavsiyada. ' +
           'Rad etilgan reklama, to\'lov yoki kabinet muammosi bo\'lsa — sizga darrov xabar keladi. Bot reklamani o\'zgartirmaydi, faqat o\'qiydi.</p>';
       } else {
         html += '<p class="sheet-sub">' + esc(ads.error || (ads.problem ? 'Sozlamada xato: ' + ads.problem : 'Ulanmagan')) + '</p>' +
@@ -332,8 +345,9 @@
     }
 
     // ---------------------------------------------------------- OPERATORLAR
+    const upLink = () => (more ? more.up : '');  // «‹ Yana» — ichki ekranlardan qaytish
     async function renderOperators(live) {
-      $screen.innerHTML = '<div class="title">Operatorlar</div>' + skeleton(5);
+      $screen.innerHTML = upLink() + '<div class="title">Operatorlar</div>' + skeleton(5);
       const people = await api('api/report/people');
       const d = await api('api/report/overview');
       if (!live()) return;
@@ -351,7 +365,7 @@
         const same = merged.find((m) => m.key === key);
         if (same) same.accounts.push(p); else merged.push({ key, p, accounts: [p] });
       });
-      let html = '<div class="title">Operatorlar<small>' + esc(d.label) + ' · ' + esc(period(d)) + '</small></div>';
+      let html = upLink() + '<div class="title">Operatorlar<small>' + esc(d.label) + ' · ' + esc(period(d)) + '</small></div>';
       html += '<div class="section"><div class="section-h">Call center · ' + people.operators.length + ' ta' +
         (isOwner ? '<button data-action="r-add" data-kind="operator">+ Qo\'shish</button>' : '') + '</div>';
       if (people.operators.length) {
@@ -380,7 +394,7 @@
 
     // ---------------------------------------------------------- SOZLAMALAR (faqat egasi)
     async function renderSettings(live) {
-      $screen.innerHTML = '<div class="title">Sozlamalar</div>' + skeleton(6);
+      $screen.innerHTML = upLink() + '<div class="title">Sozlamalar</div>' + skeleton(6);
       const s = await api('api/report/settings');
       const people = await api('api/report/people');
       if (!live()) return;
@@ -390,7 +404,7 @@
       const roleText = (g) => g.active && g.roles.length ? g.roles.map((r) => s.role_labels[r] || r).join(', ') : 'kuzatilmaydi';
       const needsAdmin = (g) => g.active && ['leads', 'tasks', 'vouchers'].some((r) => g.roles.indexOf(r) >= 0) && !g.is_admin;
       const leadersGroup = s.groups.some((g) => g.active && g.roles.indexOf('leaders') >= 0);
-      let html = '<div class="title">Sozlamalar<small>Hisobotlar bo\'limi · faqat siz ko\'rasiz</small></div>';
+      let html = upLink() + '<div class="title">Sozlamalar<small>Hisobotlar bo\'limi · faqat siz ko\'rasiz</small></div>';
 
       html += '<div class="section"><div class="section-h">Guruhlar</div><div class="group">' + (s.groups.length ? s.groups.map((g) =>
         row('group', 'users', esc(g.title || String(g.chat_id)), esc(roleText(g)) + (needsAdmin(g) ? ' · ⚠️ bot admin emas' : ''),
@@ -424,13 +438,13 @@
         rt(A.toggleRow('xlsx', 'table', 'Oylik Excel', 'oyning 1-sanasi — o\'tgan oy', 'r-monthly', sc.monthly_enabled)) +
         row('clock', 'clock', 'Excel yuborish vaqti', '', value(esc(sc.excel_time)) + chev(), 'r-xtime') +
         '</div><p class="note">Excel ' + (leadersGroup ? 'rahbarlar guruhiga telefon raqamlari yashirilgan holda, sizga — to\'liq' : 'sizga (rahbarlar guruhi belgilanmagan)') +
-        ' yuboriladi. Istalgan davr — Arxiv yoki botda /excel.</p></div>';
+        ' yuboriladi. Hafta va oy — Arxiv; istalgan davr — Yana → Excel.</p></div>';
 
       html += '<div class="section"><div class="section-h">Kunlik tavsiya (AI)</div><div class="group">' +
         rt(A.toggleRow('advice', 'sparkles', 'Kunlik tavsiya', esc(s.advice_model || 'AI') + ' · ish kunlari sizga', 'r-advice', sc.advice_enabled !== false)) +
         row('clock', 'clock', 'Tavsiya vaqti', 'kunlik hisobotdan keyin', value(esc(sc.advice_time || '20:30')) + chev(), 'r-atime') +
         '</div><p class="note">Kuchli model kun natijalari, lidlar, operator izohlari, guruh yozishmalari, vaucher va vazifalarni ko\'rib, nimani yaxshilashni yozadi: ' +
-        'reklama, call center, vaucher. Hozir olish — botda /tavsiya. Xarajati «Xarajatlar»da alohida qatorda («💡 Kunlik tavsiya»).</p></div>';
+        'reklama, call center, vaucher. Hozir olish — Yana → AI tavsiya. Xarajati «Xarajatlar»da alohida qatorda («💡 Kunlik tavsiya»).</p></div>';
 
       const ads = s.ads || {};
       const metaSub = ads.connected ? (ads.error ? '⚠️ ' + ads.error : (ads.account || '') + (ads.status ? ' · ' + ads.status : ''))
@@ -438,7 +452,7 @@
       html += '<div class="section"><div class="section-h">Reklama nazorati</div><div class="group">' +
         rt(A.toggleRow('ads', 'megaphone', 'Ogohlantirishlar', 'lid kelmasa · reklama to\'xtasa', 'r-ads', sc.ads_alerts !== false)) +
         row('meta', 'chart', 'Meta Ads', esc(metaSub), value(ads.connected && !ads.error ? (ads.active === false ? '⚠️' : 'ulangan') : '') + chev(), 'r-meta') +
-        '</div><p class="note">' + esc(s.watch || '') + '. Batafsil — botda /reklama.</p></div>';
+        '</div><p class="note">' + esc(s.watch || '') + '. Batafsil — Yana → Reklama.</p></div>';
 
       const excludedToo = (p) => people.excluded.some((x) => (p.user_id && x.user_id === p.user_id) || (p.username && x.username === p.username));
       const personRows = (list, kind, tile, ic) => list.map((p) => row(tile, ic, esc(p.label), (p.username ? '@' + esc(p.username) : 'ID ' + esc(p.user_id)) +
@@ -664,6 +678,7 @@
     const actions = {
       'r-day': (el) => { location.hash = '#r-today/' + el.dataset.day; },
       'r-goto': (el) => { location.hash = '#' + el.dataset.to; },
+      'r-leads-go': (el) => { if (more) more.openLeads(el.dataset.day, el.dataset.status); },
       'r-tfilter': (el) => { cache.taskFilter = el.dataset.f; rerender(); },
       'r-task': (el) => guard(() => taskSheet(el.dataset.id)),
       'r-task-add': () => taskAddSheet(),
@@ -839,9 +854,15 @@
       if (cache.dirty && state.route === 'r-set') { cache.dirty = false; rerender(); }
     }
 
-    return {
-      tabs: TABS, actions, forms, change, onSheetClosed,
-      render: { 'r-today': renderToday, 'r-tasks': renderTasks, 'r-ops': renderOperators, 'r-arch': renderArchive, 'r-set': renderSettings },
-    };
+    // v1.24: Lidlar, navbat, «Yana», Vaucherlar, Reklama (leads.js). Yuklanmagan bo'lsa — eski beshta tab, hammasi ko'rinadi
+    const more = window.TTALeads ? window.TTALeads(A, { avatar, hbar, noGroups, owner, sameScreen }) : null;
+    const render = { 'r-today': renderToday, 'r-tasks': renderTasks, 'r-ops': renderOperators, 'r-arch': renderArchive, 'r-set': renderSettings };
+    if (more) {
+      Object.assign(actions, more.actions);
+      Object.assign(forms, more.forms);
+      Object.assign(render, more.render);
+    }
+    const tabs = more ? TABS : TABS.filter((t) => LEADS_ONLY.indexOf(t.id) < 0).map((t) => ({ id: t.id, label: t.label, icon: t.icon, owner: t.owner }));
+    return { tabs, actions, forms, change, onSheetClosed, input: more ? more.input : null, render };
   };
 })();

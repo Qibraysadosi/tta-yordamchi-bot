@@ -7,6 +7,9 @@ from test_reports import CARD_1, CARD_2, LEADERS, LEADS, MALIKA, SARDOR, WED, Gr
 from test_reports_api import LEADER, MEMBER, Api, init_data
 
 TABS = "() => Array.from(document.querySelectorAll('#tabs [data-tab]')).map((b) => b.dataset.tab)"
+ACTIVE = "() => (document.querySelector('#tabs .tab.active') || {dataset: {}}).dataset.tab"
+OWNER_TABS = ["r-today", "r-leads", "r-tasks", "r-arch", "r-more", "choose"]  # v1.24: Operatorlar va Sozlamalar — «Yana» ichida
+LEADER_TABS = ["r-today", "r-leads", "r-tasks", "r-arch", "r-more"]
 TEXT = "() => document.querySelector('#screen').textContent.replace(/\\u00a0/g, ' ')"  # innerText CSS uppercase'ni ham qaytaradi
 AI_TABS = ["home", "history", "files", "stats", "admin"]
 
@@ -43,7 +46,7 @@ def test_owner_chooser_and_report_section(tmp_path):
 
                 await navigate(page, lambda: page.click(".choice.report"))
                 assert await page.evaluate("location.hash") == "#r-today"
-                assert await page.evaluate(TABS) == ["r-today", "r-tasks", "r-ops", "r-arch", "r-set", "choose"]
+                assert await page.evaluate(TABS) == OWNER_TABS
                 text = await page.evaluate(TEXT)
                 assert "2 ta lidga qo'ng'iroq" in text and "jonli" in text and "Malika" in text
                 assert "Ro'yxatda yo'q" in text and "Sardor" in text
@@ -65,9 +68,17 @@ def test_owner_chooser_and_report_section(tmp_path):
                 people = await api.call("GET", "/api/report/people")
                 assert [p["username"] for p in people["operators"]] == ["malika_op", "sardor_op"]
 
-                await navigate(page, lambda: page.click("[data-tab=r-ops]"))
+                # Operatorlar — «Yana» ichida: pastki menyuda yo'q, ochilganda «Yana» yonib turadi, «‹ Yana» qaytaradi
+                await navigate(page, lambda: page.click("[data-tab=r-more]"))
+                text = await page.evaluate(TEXT)
+                assert "2 ta operator" in text and "Sozlamalar" in text and "Kundalik" in text
+                await navigate(page, lambda: page.click("[data-action=rm-go][data-to=r-ops]"))
+                assert await page.evaluate("location.hash") == "#r-ops" and await page.evaluate(ACTIVE) == "r-more"
+                assert await page.evaluate(TABS) == OWNER_TABS
                 text = await page.evaluate(TEXT)
                 assert "Call center · 2 ta" in text and "+ Qo'shish" in text
+                await navigate(page, lambda: page.click("[data-action=rm-up]"))
+                assert await page.evaluate("location.hash") == "#r-more"
 
                 await navigate(page, lambda: page.click("[data-tab=choose]"))
                 assert await page.evaluate("location.hash") == "#choose"
@@ -133,19 +144,25 @@ def test_leader_sees_only_reports(tmp_path):
                 await page.goto(base)
                 await settled(page)
                 assert await page.evaluate("location.hash") == "#r-today"
-                assert await page.evaluate(TABS) == ["r-today", "r-tasks", "r-ops", "r-arch"]  # sozlamalar va bo'limlar yo'q
+                assert await page.evaluate(TABS) == LEADER_TABS  # bo'limlar tanlovi yo'q
                 text = await page.evaluate(TEXT)
                 assert "2 ta lidga qo'ng'iroq" in text and "Malika" in text
                 assert "rahbarlarga yuborish" not in text and "operator qilish" not in text
                 assert await page.locator("[data-action=r-extra]").count() == 0
 
                 # yopiq bo'limlar manzili — ilova qulflanmaydi, hisobotga qaytadi
-                for closed in ("#home", "#r-set", "#admin", "#choose"):
+                for closed in ("#home", "#r-set", "#r-ads", "#admin", "#choose"):
                     await go_hash(page, closed)
                     assert await page.evaluate("location.hash") == "#r-today", closed
                     assert await page.locator(".lock").count() == 0
 
-                await navigate(page, lambda: page.click("[data-tab=r-ops]"))
+                # «Yana»: egasining amallari (kundalik, tavsiya, Excel, reklama, sozlamalar) rahbarga ko'rinmaydi
+                await navigate(page, lambda: page.click("[data-tab=r-more]"))
+                text = await page.evaluate(TEXT)
+                assert "Operatorlar" in text and "Vaucherlar" in text and "Qayta qo'ng'iroq" in text
+                assert not any(word in text for word in ("Kundalik", "AI tavsiya", "Excel", "Reklama", "Sozlamalar"))
+                await navigate(page, lambda: page.click("[data-action=rm-go][data-to=r-ops]"))
+                assert await page.evaluate(ACTIVE) == "r-more"
                 text = await page.evaluate(TEXT)
                 assert "Call center · 1 ta" in text and "+ Qo'shish" not in text
         finally:

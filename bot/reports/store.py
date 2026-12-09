@@ -551,6 +551,11 @@ class ReportStore:
         assert lead is not None
         return lead
 
+    async def lead_text(self, lead_id: int) -> str:
+        """v1.24: lid postining matni (Mini App lid kartasi uchun)."""
+        row = await self._one("SELECT text FROM rp_leads WHERE id = ?", (lead_id,))
+        return (row["text"] or "") if row is not None else ""
+
     async def leads_between(self, start: str, end: str) -> list[Lead]:
         """Shu davrda guruhga tushgan (mazmuni ma'lum) lidlar."""
         rows = await self._all(
@@ -585,11 +590,12 @@ class ReportStore:
             touched.update(r["id"] for r in rows)
         return touched
 
-    async def unmarked_leads(self, created_after: str, created_before: str) -> list[Lead]:
-        """Eslatma uchun: hech kim belgilamagan va hali eslatilmagan lidlar (belgilash qoidasi — touched_lead_ids)."""
+    async def unmarked_leads(self, created_after: str, created_before: str, *, again: bool = False) -> list[Lead]:
+        """Eslatma uchun: hech kim belgilamagan va hali eslatilmagan lidlar (belgilash qoidasi — touched_lead_ids).
+        again=True — avval eslatilganlari ham (egasi «hozir eslat» deganda, v1.24)."""
         rows = await self._all(
-            "SELECT * FROM rp_leads l WHERE source != 'stub' AND reminded = 0 AND created_at >= ? AND created_at < ?"
-            f" AND NOT {_marked('l')} ORDER BY created_at",
+            "SELECT * FROM rp_leads l WHERE source != 'stub'" + ("" if again else " AND reminded = 0")
+            + f" AND created_at >= ? AND created_at < ? AND NOT {_marked('l')} ORDER BY created_at",
             (created_after, created_before),
         )
         return [_lead(r) for r in rows]
@@ -690,6 +696,11 @@ class ReportStore:
         rows = await self._all(
             "SELECT * FROM rp_events WHERE created_at >= ? AND created_at < ? ORDER BY created_at, id", (start, end)
         )
+        return [_event(r) for r in rows]
+
+    async def lead_events(self, lead_id: int) -> list[Event]:
+        """v1.24: bitta lidning hamma belgilari (reaksiya va izohlar) vaqt tartibida — lid kartasidagi tarix."""
+        rows = await self._all("SELECT * FROM rp_events WHERE lead_id = ? ORDER BY created_at, id", (lead_id,))
         return [_event(r) for r in rows]
 
     async def reactions_before(self, start: str, pairs: Iterable[tuple[int, int]]) -> dict[tuple[int, int], str | None]:

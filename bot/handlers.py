@@ -164,7 +164,7 @@ APP_TEXT = (
 )
 APP_REPORT_TEXT = (
     "\n\n📊 Ochilganda bo'lim tanlanadi: <b>AI yordamchi</b> yoki <b>Hisobotlar</b> (call center natijalari, "
-    "operatorlar, guruhlar va hisobot vaqti)."
+    "lidlar va qayta qo'ng'iroq navbati, vazifalar, vaucherlar, reklama, arxiv va sozlamalar)."
 )
 APP_DISABLED_TEXT = (
     "📱 Ilova hali ulanmagan: serverdagi .env faylida WEBAPP_URL ko'rsatilmagan (README → Mini App)."
@@ -181,6 +181,9 @@ ADMIN_HELP = (
     "💾 /zaxira — bazaning zaxira nusxasini hozir olish ({backup})\n"
     "💾 /kod — botning joriy kodi (.zip): yangi funksiya so'raganda Claude'ga yuborasiz\n"
     "📊 /hisobot — call center hisoboti: hozirgi holat va rahbarlarga yuborish\n"
+    "📱 Hisobotlar ilovada (/ilova → Hisobotlar): «Lidlar» — har kunning lidlari, qidiruv, lid kartasi (qo'ng'iroq, "
+    "tarix) va natijani belgilash, qayta qo'ng'iroq navbati; «Yana» — Operatorlar, Vaucherlar, Reklama, bir bosishda "
+    "Kundalik, AI tavsiya va ixtiyoriy davr Excel, Sozlamalar\n"
     "👥 /guruhlar — kuzatiladigan guruhlar (lidlar, rahbarlar, vazifalar) va ularning turi\n"
     "📋 /vazifa — vazifa berish: «#vazifa @username nima, qachongacha» (guruhda yoki shu yerda)\n"
     "🗂 /vazifalar — ochiq vazifalar va ularning holati\n"

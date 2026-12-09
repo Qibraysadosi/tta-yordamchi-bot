@@ -65,6 +65,8 @@
     server: '<rect x="3.5" y="4" width="17" height="7" rx="2"/><rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M7.2 7.5h.01M7.2 16.5h.01M11 7.5h5.5M11 16.5h5.5"/>',
     terminal: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M7.5 9.5l3 2.5-3 2.5M12.5 15h4"/>',
     smile: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 14a4.5 4.5 0 0 0 7 0"/><path d="M9 9.5h.01M15 9.5h.01"/>',
+    // v1.24: Hisobotlar → «Yana» tabi
+    more: '<circle cx="12" cy="12" r="8.5"/><path d="M8 12h.01M12 12h.01M16 12h.01"/>',
   };
   window.ICONS = paths;
   window.icon = function (name, cls) {

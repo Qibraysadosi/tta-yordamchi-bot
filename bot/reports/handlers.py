@@ -436,15 +436,21 @@ async def cmd_journal(message: Message, bot: Bot, ctx) -> None:
         await message.answer("Bu buyruq faqat bot egasi uchun.")
         return
     wait = await message.answer("📓 Kundalik tayyorlanmoqda…")
-    now = service.now()
-    text = await service.archive.journal_text(now, interim=True)
+    text, markup = await journal_now(bot, service)
     with contextlib.suppress(TelegramAPIError):
         await wait.delete()
+    await service.archive.send_text(bot, message.chat.id, text, markup)
+
+
+async def journal_now(bot: Bot, service: ReportService) -> tuple[str, InlineKeyboardMarkup | None]:
+    """Hozirgi holat bo'yicha kundalik matni va tugmalari — /kundalik va Mini App («Kundalik», v1.24) uchun."""
+    now = service.now()
+    text = await service.archive.journal_text(now, interim=True)
     schedule = await service.schedule()
     if schedule.journal_enabled:
         text += f"\n\n<i>Kundalik har ish kuni {schedule.journal_time} da o'zi keladi.</i>"
     await service.refresh_bot_info(bot)
-    await service.archive.send_text(bot, message.chat.id, text, service.archive.journal_markup(now.date()))
+    return text, service.archive.journal_markup(now.date())
 
 
 async def cmd_excel(message: Message, ctx) -> None:
@@ -465,7 +471,7 @@ async def cmd_excel(message: Message, ctx) -> None:
         auto.append(f"oyning 1-sanasi {schedule.excel_time} da — o'tgan oy")
     text = ("📊 <b>Excel hisobot</b>\nQaysi davr? Fayl sizga to'liq (telefon raqamlari bilan) keladi.\n\n"
             + ("Avtomatik: " + "; ".join(auto) + ". Rahbarlar guruhiga — telefonlari yashirilgan nusxa."
-               if auto else "Avtomatik yuborish o'chiq (Mini App → Hisobotlar → Sozlamalar)."))
+               if auto else "Avtomatik yuborish o'chiq (Mini App → Hisobotlar → Yana → Sozlamalar)."))
     await message.answer(text, parse_mode=ParseMode.HTML, reply_markup=service.archive.excel_keyboard(service.now()))
 
 
@@ -617,7 +623,7 @@ async def on_staff_forward(message: Message, bot: Bot, ctx) -> None:
         await message.answer(
             (f"🔒 «{html.escape(hidden)}» xabarlarini uzatganda akkaunti yashiriladi (Telegram maxfiylik sozlamasi) — "
              "bot uni taniy olmaydi." if hidden else "Bu xabar odamdan emas (kanal yoki bot) — xodimning o'z xabarini uzating.")
-            + "\nBoshqa yo'l: u lidga belgi qo'ygach Mini App → Hisobotlar → Operatorlar → «Ro'yxatda yo'q» → bosing → "
+            + "\nBoshqa yo'l: u lidga belgi qo'ygach Mini App → Hisobotlar → Yana → Operatorlar → «Ro'yxatda yo'q» → bosing → "
             "«Kimning akkaunti».", parse_mode=ParseMode.HTML)
         return
     await service.ensure()
@@ -922,17 +928,37 @@ async def cmd_advice(message: Message, command: CommandObject, bot: Bot, ctx) ->
     if not await service.store.groups_with("leads"):
         await message.answer(NO_GROUPS_TEXT, parse_mode=ParseMode.HTML)
         return
-    if advisor.busy:  # jadvaldagi yoki boshqa tahlil — tugagach o'zi keladi
+    if await advice_now(bot, message.chat.id, service, today=arg in ADVICE_NOW) == ADVICE_BUSY:
         await message.answer("⏳ Tahlil ketmoqda — tayyor bo'lishi bilan shu yerga keladi.")
-        return
+
+
+ADVICE_BUSY, ADVICE_SAVED, ADVICE_STARTED = "busy", "saved", "started"
+_advice_tasks: set[asyncio.Task] = set()  # Mini App'dan boshlangan tahlillar (fon vazifasi)
+
+
+async def advice_now(bot: Bot, chat_id: int, service: ReportService, *, today: bool, background: bool = False) -> str:
+    """/tavsiya va Mini App («Tavsiya olish», v1.24) uchun bitta yo'l. today — hozirgi holat bo'yicha (kun tugamasdan),
+    aks holda so'nggi tugagan hisobot kuni. Natija: ADVICE_BUSY — tahlil ketmoqda (jadvaldagi yoki boshqa — tugagach
+    o'zi keladi); ADVICE_SAVED — saqlangan tavsiya yuborildi (bepul); ADVICE_STARTED — yangi tahlil: background=False —
+    tugaguncha kutiladi, True — fon vazifasi (HTTP so'rovi kutib qolmaydi), natija shu chatga keladi."""
+    advisor = service.advisor
+    if advisor.busy or _advice_tasks:
+        return ADVICE_BUSY
     now = service.now()
-    day = display_day(now, schedule) if arg in ADVICE_NOW else (latest_due_day(now, schedule) or display_day(now, schedule))
+    schedule = await service.schedule()
+    day = display_day(now, schedule) if today else (latest_due_day(now, schedule) or display_day(now, schedule))
     live = now < period_bounds(day, schedule, service.tz)[1]
     saved = await advisor.store.get(day.isoformat())
     if saved is not None and (_fresh(saved) if live else not saved.interim):
-        await advisor.deliver(bot, [message.chat.id], saved, markup=_advice_markup(saved))  # saqlangani — bepul
-        return
-    await _advice_generate(bot, message.chat.id, service, day)
+        await advisor.deliver(bot, [chat_id], saved, markup=_advice_markup(saved))  # saqlangani — bepul
+        return ADVICE_SAVED
+    if background:
+        task = asyncio.create_task(_advice_generate(bot, chat_id, service, day))
+        _advice_tasks.add(task)
+        task.add_done_callback(_advice_tasks.discard)
+    else:
+        await _advice_generate(bot, chat_id, service, day)
+    return ADVICE_STARTED
 
 
 def _fresh(advice: Advice) -> bool:

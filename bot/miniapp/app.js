@@ -187,10 +187,13 @@
   }
   function renderTabs() {
     if (!state.me || state.route === 'choose') { $tabs.innerHTML = ''; return; }
-    const list = visible(state.section === 'report' ? reportTabs() : state.section === 'ig' ? instaTabs() : TABS);
+    const all = visible(state.section === 'report' ? reportTabs() : state.section === 'ig' ? instaTabs() : TABS);
+    // parent — ichki ekran (masalan, «Yana» → Operatorlar): pastki menyuda ko'rinmaydi, ota tabi yonib turadi
+    const current = (all.find((t) => t.id === state.route) || {}).parent || state.route;
+    const list = all.filter((t) => !t.parent);
     if (bothSections()) list.push({ id: 'choose', label: 'Bo\'limlar', icon: 'grid' });
     $tabs.innerHTML = list.map((t) =>
-      '<button class="tab' + (state.route === t.id ? ' active' : '') + '" data-tab="' + t.id + '" aria-label="' + t.label + '">' + icon(t.icon) + '<span>' + t.label + '</span></button>'
+      '<button class="tab' + (current === t.id ? ' active' : '') + '" data-tab="' + t.id + '" aria-label="' + t.label + '">' + icon(t.icon) + '<span>' + t.label + '</span></button>'
     ).join('');
   }
   $tabs.addEventListener('click', (e) => {
@@ -811,6 +814,9 @@
     } else if (e.target.dataset.search === 'logs') {
       const m = adminMod();
       if (m) m.input(e.target);
+    } else if ((e.target.dataset.search || '').startsWith('r-')) {  // v1.24: Hisobotlar → Lidlar, Vaucherlar
+      const r = report();
+      if (r && r.input) r.input(e.target);
     }
   });
   document.addEventListener('submit', (e) => {

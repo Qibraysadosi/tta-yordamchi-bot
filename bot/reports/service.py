@@ -306,7 +306,7 @@ class ReportService:
     async def group_summary(self, bot: Bot, group: Group) -> str:
         title = html.escape(group.title or str(group.chat_id))
         if not group.active or not group.roles:
-            return f"🚫 «{title}» kuzatilmaydi. Qayta yoqish: /guruhlar yoki Mini App → Hisobotlar → Sozlamalar."
+            return f"🚫 «{title}» kuzatilmaydi. Qayta yoqish: /guruhlar yoki Mini App → Hisobotlar → Yana → Sozlamalar."
         roles = ", ".join(ROLE_LABELS[r] for r in group.roles if r in ROLE_LABELS)
         lines = [f"✅ «{title}»: {roles}."]
         if "leads" in group.roles:
@@ -323,7 +323,7 @@ class ReportService:
             schedule = await self.schedule()
             lines.append(
                 f"Kunlik hisobot shu guruhga har kuni {schedule.time} da keladi ({schedule.days_label()}). "
-                "Vaqtini Mini App → Hisobotlar → Sozlamalar'da o'zgartirasiz."
+                "Vaqtini Mini App → Hisobotlar → Yana → Sozlamalar'da o'zgartirasiz."
             )
         if "tasks" in group.roles:
             lines.append("Vazifa berish: «#vazifa @username nima qilish kerak, qachongacha» — bot ✍️ qo'yadi va muddatida "
@@ -896,14 +896,28 @@ class ReportService:
             return 0
         if self._remind_after is not None and now < self._remind_after:
             return 0  # oldingi eslatmadan beri kam vaqt o'tdi — yangi lidlar keyingisida birga keladi
-        recipients = list({p.user_id: p for p in await self.store.people("operator") if p.dm_ok and p.user_id}.values())
+        recipients = await self.remind_recipients()
         if not recipients or not await self.store.groups_with("leads"):
             return 0
         cutoff = now - timedelta(minutes=schedule.remind_minutes)
         leads = await self.store.unmarked_leads(iso(self.remind_window(now, schedule)), iso(cutoff))
         if not leads:
             return 0
-        lines = [f"⏳ <b>{len(leads)} ta lid hali belgilanmagan</b> ({schedule.remind_minutes} daqiqadan ko'proq)", ""]
+        head = f"⏳ <b>{len(leads)} ta lid hali belgilanmagan</b> ({schedule.remind_minutes} daqiqadan ko'proq)"
+        sent = await self._send_reminder(bot, recipients, self._reminder_text(leads, now, head))
+        if not sent:  # hech kimga yetmadi — lidlar «eslatilgan» deb belgilanmaydi, birozdan keyin qayta
+            self._remind_after = now + REMIND_FAIL_GAP
+            return 0
+        await self.store.mark_reminded(lead.id for lead in leads)
+        self._remind_after = now + REMIND_GAP
+        return sent
+
+    async def remind_recipients(self) -> list:
+        """Eslatma oladigan operatorlar: ro'yxatda, Telegram ID ma'lum va botni ochgan (lichkaga yozsa bo'ladi)."""
+        return list({p.user_id: p for p in await self.store.people("operator") if p.dm_ok and p.user_id}.values())
+
+    def _reminder_text(self, leads: list, now: datetime, head: str) -> str:
+        lines = [head, ""]
         for lead in leads[:REMIND_SHOWN]:
             moment = datetime.strptime(lead.created_at, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).astimezone(self.tz)
             what = html.escape(" — ".join(x for x in (lead.name or "Ism ko'rsatilmagan", lead.course) if x))
@@ -912,7 +926,9 @@ class ReportService:
             lines.append(f"• {what} · {stamp}" + (f' · <a href="{link}">ochish</a>' if link else ""))
         if len(leads) > REMIND_SHOWN:
             lines.append(f"… va yana {len(leads) - REMIND_SHOWN} ta")
-        text = "\n".join(lines)
+        return "\n".join(lines)
+
+    async def _send_reminder(self, bot: Bot, recipients: list, text: str) -> int:
         sent = 0
         for person in recipients:
             try:
@@ -920,12 +936,24 @@ class ReportService:
                 sent += 1
             except AiogramError as exc:
                 log.info("Operatorga eslatma yuborilmadi (%s): %s", person.user_id, exc)
-        if not sent:  # hech kimga yetmadi — lidlar «eslatilgan» deb belgilanmaydi, birozdan keyin qayta
-            self._remind_after = now + REMIND_FAIL_GAP
-            return 0
-        await self.store.mark_reminded(lead.id for lead in leads)
-        self._remind_after = now + REMIND_GAP
         return sent
+
+    async def remind_now(self, bot: Bot, now: datetime) -> dict:
+        """v1.24 (Mini App → Lidlar): egasi so'radi — belgilanmagan lidlar haqida operatorlarga hozir eslatma: ish
+        vaqti, kutish muddati va «eslatilgan» belgisidan qat'i nazar. {"leads", "sent", "operators"}."""
+        schedule = await self.schedule()
+        recipients = await self.remind_recipients()
+        leads = await self.store.unmarked_leads(iso(self.remind_window(now, schedule)), iso(now + timedelta(seconds=1)),
+                                                again=True)
+        result = {"leads": len(leads), "sent": 0, "operators": len(recipients)}
+        if not leads or not recipients:
+            return result
+        head = f"⏳ <b>{len(leads)} ta lid hali belgilanmagan</b> — rahbar eslatmoqda"
+        result["sent"] = await self._send_reminder(bot, recipients, self._reminder_text(leads, now, head))
+        if result["sent"]:
+            await self.store.mark_reminded(lead.id for lead in leads)
+            self._remind_after = now + REMIND_GAP  # avtomatik eslatma darrov takrorlanmasin
+        return result
 
     @staticmethod
     def remind_window(now: datetime, s: Schedule) -> datetime:

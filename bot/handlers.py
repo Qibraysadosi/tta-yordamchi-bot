@@ -944,7 +944,7 @@ AI_RECHECK_WORDS = ("qayta", "recheck", "yangila")
 
 
 def looks_like_key(text: str | None) -> bool:
-    """Xabar — bitta AI kalitining o'zi (sk-…, sk-ant-…, AIza…): egasi yuborsa suhbatga emas, kalitlarga ketadi."""
+    """Xabar — bitta AI kalitining o'zi (sk-…, sk-ant-…, AIza…, AQ.…): egasi yuborsa suhbatga emas, kalitlarga ketadi."""
     token = (text or "").strip()
     return len(token) >= 30 and bool(KEY_SHAPE.match(token)) and bool(detect_kind(token))
 

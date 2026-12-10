@@ -41,6 +41,7 @@ SECRET_PATTERNS = [
     re.compile(rb"sk-[A-Za-z0-9]{40,}"),  # OpenAI va o'xshash kalitlar
     re.compile(rb"sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{40,}"),  # OpenAI loyiha / xizmat kalitlari
     re.compile(rb"\bAIza[0-9A-Za-z_-]{35}\b"),  # Google (Gemini) API kaliti
+    re.compile(rb"\bAQ\.[0-9A-Za-z_-]{30,}"),  # Google'ning yangi Gemini kaliti (auth key, v1.25.1)
     re.compile(rb"gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}"),  # GitHub tokenlari (PAT, OAuth, App)
     re.compile(rb"\bEAA[A-Za-z0-9]{60,}"),  # Meta (Facebook) access token
     re.compile(rb"-----BEGIN (RSA |EC )?PRIVATE KEY-----"),

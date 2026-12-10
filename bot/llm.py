@@ -52,11 +52,12 @@ _ID_SAFE = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
 
 
 def detect_kind(key: str) -> str:
-    """Kalit turini ko'rinishidan aniqlaydi: sk-ant-… — Claude, AIza… — Gemini, sk-… — OpenAI; boshqasi — «»."""
+    """Kalit turini ko'rinishidan aniqlaydi: sk-ant-… — Claude, AIza… va AQ.… — Gemini, sk-… — OpenAI; boshqasi — «».
+    AQ.… — Google'ning yangi «auth key» ko'rinishi (2026: AI Studio endi faqat shunday kalit beradi)."""
     key = (key or "").strip()
     if key.startswith("sk-ant-"):
         return "claude"
-    if key.startswith("AIza"):
+    if key.startswith(("AIza", "AQ.")):
         return "gemini"
     if key.startswith("sk-"):
         return "openai"

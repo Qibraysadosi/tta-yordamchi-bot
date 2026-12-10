@@ -684,7 +684,7 @@
   function aiAddSheet() {
     const kinds = (state.cache.ai && state.cache.ai.kinds) || [];
     openSheet('<h3 class="sheet-title">Zaxira kalit</h3><p class="sheet-sub">Kalit bitta qisqa so\'rov bilan tekshiriladi va serverdagi .env fayliga yoziladi.</p>' +
-      '<form data-form="ai-key"><div class="field"><label>API kalit</label><input name="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" minlength="20" maxlength="300" required placeholder="sk-… yoki AIza…"></div>' +
+      '<form data-form="ai-key"><div class="field"><label>API kalit</label><input name="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" minlength="20" maxlength="300" required placeholder="sk-…, AIza… yoki AQ.…"></div>' +
       '<div class="field"><label>Turi</label><select name="kind"><option value="">Avto aniqlash</option>' + kinds.map((k) => '<option value="' + esc(k.id) + '">' + esc(k.title) + '</option>').join('') + '</select></div>' +
       '<button class="btn" type="submit">Tekshirish va qo\'shish</button></form>' +
       '<p class="note">Kalit olish: OpenAI — platform.openai.com → API keys; Gemini — aistudio.google.com → Get API key; Claude — platform.claude.com → API keys (boshqa akkaunt). Hisobda mablag\' bo\'lishi kerak.</p>',

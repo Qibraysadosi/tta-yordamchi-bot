@@ -138,7 +138,7 @@ def status_text(data: dict) -> str:
     lines += [
         "",
         "<b>Kalit qo'shish:</b> kalitni shu chatga yuboring (xabar darhol o'chiriladi) — OpenAI (sk-…), Gemini "
-        "(AIza…) yoki boshqa akkauntdagi Claude kaliti (sk-ant-…). Mini App → Admin → AI kalitlari orqali ham bo'ladi.",
+        "(AIza… yoki AQ.…) yoki boshqa akkauntdagi Claude kaliti (sk-ant-…). Mini App → Admin → AI kalitlari orqali ham bo'ladi.",
         "/ai_kalit sinov — to'liq tekshiruv: matn, internet qidiruvi, vosita, PDF",
     ]
     if data["backups"]:

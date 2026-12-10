@@ -315,6 +315,7 @@ def test_secret_scan_catches_github_tokens(release, token):
 
 @pytest.mark.parametrize("token", [
     "sk-proj-" + "A1b2C3d4" * 6, "sk-svcacct-" + "A1b2_C3d4-" * 5, "AIzaSy" + "A1b2C3d4_" * 3 + "A1b2C3",
+    "AQ.Ab" + "A1b2C3d4_-" * 5,
 ])
 def test_secret_scan_catches_backup_ai_keys(release, token):
     """v1.22: OpenAI loyiha kalitlari va Google (Gemini) kaliti ham arxivga tushmaydi."""

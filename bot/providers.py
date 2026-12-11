@@ -135,6 +135,9 @@ class ProviderChain:
         self.retry_seconds = max(float(retry_seconds), 30.0)
         self.clock = clock
         self.prefer: str | None = None  # egasi «birinchi» qilib qo'ygan kalit (Provider.id)
+        # v1.26: egasi «/ai_kalit openai» dedi — tanlangan kalit ishlaydi, asosiy Claude umuman chaqirilmaydi
+        # (pul tugaganda qayta-qayta tekshirilmasin) — «/ai_kalit claude» deguncha
+        self.main_off = False
         self.notify: Notify | None = None  # egasiga xabar (bot/app.py ulaydi)
         self._announced: str | None = None  # qaysi kalit uzoq muddatga ishlamayotgani egasiga aytilgan
         self._alerted_at = float("-inf")
@@ -170,13 +173,21 @@ class ProviderChain:
         self.providers.remove(provider)
         if self.prefer == provider_id:
             self.prefer = None
+            self.main_off = False
         if self._announced == provider_id:
             self._announced = None
         return provider
 
-    def set_prefer(self, provider_id: str | None) -> None:
+    def set_prefer(self, provider_id: str | None, main_off: bool = False) -> None:
+        """Birinchi sinaladigan kalit; main_off=True — asosiy Claude esa umuman ishlatilmaydi (v1.26)."""
         self.prefer = provider_id if self.get(provider_id) is not None and provider_id != "main" else None
+        self.main_off = bool(main_off and self.prefer)
         self._announced = None
+
+    @property
+    def main_disabled(self) -> bool:
+        """Egasi asosiy Claude'ni o'chirgan va tanlagan kaliti hali ro'yxatda."""
+        return self.main_off and self.get(self.prefer) is not None
 
     def reset(self) -> None:
         """Hamma kalit qayta sinaladi (egasi «qayta tekshir» dedi yoki kreditni to'ldirdi)."""
@@ -199,8 +210,10 @@ class ProviderChain:
                 raise Failed(Failure("request", "Bunday AI kaliti yo'q — /ai_kalit ro'yxatini qayta oching.", stop=True))
             resting: list[Provider] = []
         else:
+            if self.main_disabled:  # v1.26: egasi o'chirgan — na sinaladi, na «dam olayotganlar» ro'yxatida turadi
+                order = [p for p in order if not p.main]
             chosen = self.get(first)
-            if chosen is not None and order[0] is not chosen:
+            if chosen is not None and chosen in order and order[0] is not chosen:
                 order.remove(chosen)
                 order.insert(0, chosen)
             # Hammasi «dam olayotgan» bo'lsa — baribir sinab ko'ramiz: holat eskirgan bo'lishi mumkin
@@ -283,7 +296,9 @@ class ProviderChain:
         self._alerted_at = now
         lines = ([f"• {_esc(p.title)} — {_esc(f.short)}" for p, f in failures]
                  + [f"• {_esc(p.title)} — {_esc(p.down_short)}" for p in resting])
-        hint = ("Kreditni to'ldiring yoki kalitni yangilang." if len(self.providers) > 1 else
+        hint = ("Kreditni to'ldiring yoki kalitni yangilang." + (
+                    " Claude (asosiy) siz o'chirgansiz — qaytarish: /ai_kalit claude" if self.main_disabled else "")
+                if len(self.providers) > 1 else
                 "Kreditni to'ldiring yoki /ai_kalit orqali zaxira kalit qo'shing — bunday paytda bot boshqa AI bilan "
                 "ishlab ketadi.")
         await self._tell("⚠️ <b>AI kalitlari ishlamayapti</b> — bot savollarga javob bera olmayapti.\n\n"
@@ -320,6 +335,7 @@ class ProviderChain:
             rows.append({
                 "id": provider.id, "kind": provider.kind, "title": provider.title, "main": provider.main,
                 "mask": mask(provider.key), "first": index == 0, "preferred": self.prefer == provider.id,
+                "off": provider.main and self.main_disabled,
                 "down": left > 0, "reason": provider.down_short if left > 0 else "",
                 "retry_in": int(left), "ok": provider.ok, "fails": provider.fails,
                 "last_ok": int(wall - provider.last_ok_at) if provider.last_ok_at else None,

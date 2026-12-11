@@ -640,7 +640,11 @@
     const first = list[0];
     const serving = list.find((p) => !p.down);
     let banner = '';
-    if (first && first.down) {
+    const chosen = list.find((p) => p.preferred);
+    if (data.main_off && chosen) {  // v1.26: egasi Claude'ni to'xtatgan
+      banner = '<div class="callout">' + icon('info') + '<div>Savollarga <b>' + aiTitle(chosen.title) + '</b> javob beradi — asosiy Claude ishlatilmaydi va tekshirilmaydi.</div></div>' +
+        '<div class="btn-row"><button class="btn secondary" data-action="ai-use" data-id="">' + icon('rotate') + 'Claude\'ga qaytish</button></div>';
+    } else if (first && first.down) {
       banner = '<div class="callout warn">' + icon('alert') + '<div><b>' + aiTitle(first.title) + ' ishlamayapti</b> — ' + esc(first.reason) + '. ' +
         (serving ? 'Javoblarni hozir <b>' + aiTitle(serving.title) + '</b> beryapti.' : 'Ishlaydigan zaxira kalit yo\'q — bot javob bera olmayapti.') +
         ' Qayta sinov ≈' + Math.max(1, Math.round(first.retry_in / 60)) + ' daqiqadan keyin.</div></div>';
@@ -653,8 +657,8 @@
       '<div class="section"><div class="section-h">Navbat</div><div class="group">' +
       list.map((p) => {
         const st = aiState(p);
-        return row('ai-' + p.kind, AI_ICON[p.kind] || 'cpu', p.n + '. ' + aiTitle(p.title) + (p.preferred ? '<span class="badge">birinchi</span>' : ''), esc(aiSub(p)),
-          '<span class="badge ' + st[0] + '">' + st[1] + '</span>' + chev(), 'ai-open', 'data-id="' + esc(p.id) + '"');
+        return row('ai-' + p.kind, AI_ICON[p.kind] || 'cpu', p.n + '. ' + aiTitle(p.title) + (p.preferred ? '<span class="badge">' + (data.main_off ? 'ishlayapti' : 'birinchi') + '</span>' : ''), esc(aiSub(p)),
+          (p.off ? '<span class="badge">o\'chirilgan</span>' : '<span class="badge ' + st[0] + '">' + st[1] + '</span>') + chev(), 'ai-open', 'data-id="' + esc(p.id) + '"');
       }).join('') +
       (data.backups < data.limit ? row('template', 'plus', 'Zaxira kalit qo\'shish', 'OpenAI, Gemini yoki boshqa akkauntdagi Claude kaliti', chev(), 'ai-add') : '') +
       '</div>' + (data.problem ? '<p class="note">⚠️ .env: ' + esc(data.problem) + '</p>' : '') + '</div>' +
@@ -676,8 +680,9 @@
       '<p class="sheet-sub">' + (lines.length ? lines.map(esc).join('<br>') : (p.main ? 'Asosiy kalit — serverdagi .env faylida (ANTHROPIC_API_KEY).' : 'Zaxira kalit — birinchi kalit ishlamaganda ishlatiladi.')) + '</p>' +
       '<div class="group">' +
       row('template', 'listCheck', 'Shu kalitni sinash', 'matn, qidiruv, vositalar, PDF — natija chatga', '', 'ai-test', 'data-id="' + esc(p.id) + '"') +
-      (!p.first && !p.main ? row('model', 'bolt', 'Birinchi qilish', 'savollar avval shu kalitga boradi', '', 'ai-prefer', 'data-id="' + esc(p.id) + '"') : '') +
-      (p.preferred ? row('model', 'rotate', 'Standart tartibga qaytarish', 'birinchi — yana Claude (asosiy)', '', 'ai-prefer', 'data-id=""') : '') +
+      (!p.first && !p.main ? row('model', 'bolt', 'Birinchi qilish', 'savollar avval shu kalitga boradi, Claude zaxirada', '', 'ai-prefer', 'data-id="' + esc(p.id) + '"') : '') +
+      (!p.main && !(p.preferred && state.cache.ai && state.cache.ai.main_off) ? row('model', 'power', 'Faqat shu ishlasin', 'Claude to\'xtaydi — pul tugaganda qayta tekshirilmaydi', '', 'ai-use', 'data-id="' + esc(p.id) + '"') : '') +
+      (p.preferred || p.off ? row('model', 'rotate', 'Claude\'ga qaytarish', 'birinchi — yana Claude (asosiy)', '', 'ai-use', 'data-id=""') : '') +
       (p.main ? '' : '<button class="row danger" data-action="ai-remove" data-id="' + esc(p.id) + '"><span class="tile cost">' + icon('trash') + '</span><span class="body"><div class="label">Olib tashlash</div><div class="sub">navbatdan va serverdagi .env dan</div></span></button>') +
       '</div>');
   }
@@ -762,6 +767,7 @@
       'ai-test': () => guard(async () => { const r = await api('api/admin/ai/test', { method: 'POST', body: id ? { id } : {} }); closeSheet(); notify('success'); toast(r.message); }),
       'ai-recheck': () => guard(async () => { await api('api/admin/ai/recheck', { method: 'POST', body: {} }); toast('Hamma kalit keyingi so\'rovda qayta sinaladi'); render(); }),
       'ai-prefer': () => guard(async () => { const r = await api('api/admin/ai/prefer', { method: 'POST', body: { id: id || '' } }); closeSheet(); notify('success'); toast(r.message); render(); }),
+      'ai-use': () => guard(async () => { const r = await api('api/admin/ai/use', { method: 'POST', body: { id: id || '' } }); closeSheet(); notify('success'); toast(r.message); render(); }),
       'ai-remove': () => guard(async () => { await api('api/admin/ai/keys/' + encodeURIComponent(id), { method: 'DELETE' }); closeSheet(); notify('success'); toast('Kalit olib tashlandi'); render(); }),
       'open-rule': () => { const x = ((state.cache.admin && state.cache.admin.rules) || { items: [] }).items.find((r) => String(r.id) === id); if (x) ruleSheet(x); },
       'delete-rule': () => guard(async () => { await api('api/admin/rules/' + id, { method: 'DELETE' }); closeSheet(); notify('success'); toast('Qoida o\'chirildi'); render(); }),

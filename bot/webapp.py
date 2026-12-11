@@ -206,6 +206,7 @@ class WebApp:
         add("POST", "/api/admin/ai/keys", self.admin_ai_add)
         add("DELETE", "/api/admin/ai/keys/{key_id}", self.admin_ai_remove)
         add("POST", "/api/admin/ai/prefer", self.admin_ai_prefer)
+        add("POST", "/api/admin/ai/use", self.admin_ai_use)  # v1.26: faqat shu AI (Claude o'chadi) yoki Claude'ga qaytish
         add("POST", "/api/admin/ai/recheck", self.admin_ai_recheck)
         add("POST", "/api/admin/ai/test", self.admin_ai_test)
         if self.reports is not None:
@@ -765,6 +766,14 @@ class WebApp:
         if key_id.isdigit():
             return _error("Kalit topilmadi", 404, "not_found")
         return await self._ai_reply(await aikeys.prefer(self.ctx, key_id or None), 404, "not_found")
+
+    async def admin_ai_use(self, request: web.Request) -> web.Response:
+        """{"id": kalit belgisi} — faqat shu kalit ishlaydi, asosiy Claude chaqirilmaydi; {"id": ""} — Claude'ga qaytish."""
+        body = await self._body(request)
+        key_id = str(body.get("id") or "").strip()
+        if key_id.isdigit():
+            return _error("Kalit topilmadi", 404, "not_found")
+        return await self._ai_reply(await aikeys.use(self.ctx, key_id or "claude"), 404, "not_found")
 
     async def admin_ai_recheck(self, request: web.Request) -> web.Response:
         return await self._ai_reply(aikeys.recheck(self.ctx))

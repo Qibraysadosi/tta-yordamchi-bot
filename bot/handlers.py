@@ -38,7 +38,7 @@ from .config import Settings
 from .db import Conversation, Database, UserSettings
 from .filestore import FileStore
 from .live import LiveMessage
-from .llm import KEY_SHAPE, detect_kind
+from .llm import KEY_SHAPE, KIND_TITLES, detect_kind
 from .models import AUTO_MODEL, MODELS, SELECTABLE_MODELS, label
 from .modes import DEFAULT_MODE, MODES, load_mode_prompt, mode_label
 from .prompt import MONTHS, PromptLoader
@@ -215,7 +215,8 @@ ADMIN_HELP = (
     "🔑 /ai_kalit — zaxira AI: Claude kreditida pul tugasa (yoki kalit ishlamasa) bot o'zi zaxira Claude kaliti, OpenAI "
     "yoki Gemini bilan ishlab ketadi — internet qidiruvi, PDF, rasm va fayl yaratish bilan; tuzalgach o'zi qaytadi. "
     "Kalitni shu chatga yuborasiz (xabar darhol o'chiriladi) yoki Mini App → Admin → AI kalitlari; "
-    "«/ai_kalit sinov» — to'liq tekshiruv\n"
+    "«/ai_kalit sinov» — to'liq tekshiruv; «/ai_kalit openai» — Claude to'xtaydi, savollarga OpenAI javob beradi "
+    "(Claude qayta-qayta tekshirilmaydi), «/ai_kalit claude» — Claude'ga qaytish\n"
     "🖥 /server — server holati: versiya, ishlash vaqti, baza va disk hajmi, zaxira, kuchga kirmagan sozlamalar; "
     "/loglar — oxirgi ogohlantirish va xatolar («/loglar fayl» — to'liq fayl, kalit va tokenlar yopilgan); "
     "/qayta_ishga — botni qayta ishga tushirish (10–30 soniya)\n"
@@ -959,6 +960,13 @@ def ai_keys_keyboard(data: dict, confirm: str | None = None) -> InlineKeyboardMa
         InlineKeyboardButton(text="🧪 To'liq sinov", callback_data="ak:test"),
         InlineKeyboardButton(text="🔄 Qayta tekshirish", callback_data="ak:re"),
     ]]
+    # v1.26: qaysi AI javob beradi — bitta bosish bilan (Claude'ni to'xtatish / qaytarish)
+    if data.get("main_off"):
+        rows.append([InlineKeyboardButton(text="↩️ Claude'ga qaytish", callback_data="ak:use:claude")])
+    else:
+        kinds = [kind for kind in ("openai", "gemini") if any(row["kind"] == kind for row in data.get("providers", []))]
+        rows += [[InlineKeyboardButton(text=f"⏸ Claude'ni to'xtatish — {KIND_TITLES[kind]} ishlasin",
+                                       callback_data=f"ak:use:{kind}")] for kind in kinds]
     rows += [
         [InlineKeyboardButton(text=f"🗑 {row['title']}", callback_data=f"ak:del:{row['id']}")]
         for row in data["providers"] if not row["main"]
@@ -1019,6 +1027,11 @@ async def cmd_ai_keys(message: Message, command: CommandObject, bot: Bot, ctx: A
     if word in AI_TEST_WORDS:
         await run_ai_test(bot, ctx, message.chat.id, message.from_user.id, ref)
         return
+    if len(args) == 1 and word in aikeys.USE_WORDS:  # v1.26: /ai_kalit openai | gemini | claude — qaysi AI javob beradi
+        outcome = await aikeys.use(ctx, word)
+        text, keyboard = await ai_keys_view(ctx)
+        await message.answer(outcome.text + "\n\n" + text, parse_mode=ParseMode.HTML, reply_markup=keyboard)
+        return
     if word in AI_REMOVE_WORDS:
         outcome = await aikeys.remove(ctx, ref or "")
     elif word in AI_PREFER_WORDS:
@@ -1044,6 +1057,14 @@ async def cb_ai_keys(callback: CallbackQuery, bot: Bot, ctx: AppContext) -> None
         await callback.answer("🧪 Sinov boshlandi")
         if message is not None:
             await run_ai_test(bot, ctx, message.chat.id, callback.from_user.id)
+        return
+    if action == "use":  # v1.26: ak:use:openai | gemini | claude
+        outcome = await aikeys.use(ctx, ref)
+        await callback.answer("✅ Bajarildi" if outcome.ok else "⚠️ Bo'lmadi")
+        if message is not None:
+            text, keyboard = await ai_keys_view(ctx)
+            with contextlib.suppress(TelegramBadRequest):
+                await message.edit_text(outcome.text + "\n\n" + text, parse_mode=ParseMode.HTML, reply_markup=keyboard)
         return
     if action == "del":
         provider = aikeys.find(ctx, ref)

@@ -25,6 +25,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 CONFIG_PREFER = "ai_prefer"  # bot_config: egasi «birinchi» qilib qo'ygan kalit belgisi (kalitning o'zi emas)
+CONFIG_MAIN_OFF = "ai_main_off"  # v1.26: «1» — asosiy Claude egasi tanlovi bilan o'chirilgan (/ai_kalit openai)
+USE_WORDS = ("claude", "openai", "gemini")  # /ai_kalit openai | gemini | claude — qaysi AI javob beradi
 TEST_TIMEOUT = 240.0  # bitta sinov so'rovi shundan uzoq kutilmaydi
 CHECK_TIMEOUT = 60.0  # yangi kalitni tekshiruvchi qisqa so'rov
 TEST_SYSTEM = "Sen sinov yordamchisisan. Juda qisqa va aniq javob ber."
@@ -86,6 +88,7 @@ async def overview(ctx: "AppContext") -> dict:
     backup_count = sum(count for tag, (_, count) in spend.items() if tag)
     return {
         "providers": rows,
+        "main_off": chain.main_disabled,
         "backups": len(chain.backups),
         "limit": AI_BACKUP_LIMIT,
         "retry_minutes": max(round(chain.retry_seconds / 60), 1),
@@ -97,6 +100,8 @@ async def overview(ctx: "AppContext") -> dict:
 
 
 def _state_line(row: dict) -> str:
+    if row.get("off"):
+        return "⏸ siz o'chirgansiz (/ai_kalit claude — yoqish)"
     if row["down"]:
         minutes = max(round(row["retry_in"] / 60), 1)
         return f"🔴 {esc(row['reason'] or 'ishlamayapti')} · qayta sinov ≈{minutes} daq"
@@ -122,6 +127,10 @@ def status_text(data: dict) -> str:
         if details:
             lines.append("    " + " · ".join(details))
     lines.append("")
+    chosen = next((row for row in data["providers"] if row["preferred"]), None)
+    if data.get("main_off") and chosen is not None:
+        lines += [f"🎛 Rejim: savollarga <b>{esc(chosen['title'])}</b> javob beradi — asosiy Claude ishlatilmaydi va "
+                  "tekshirilmaydi. Qaytarish: /ai_kalit claude", ""]
     if data["backups"]:
         lines.append(
             "Birinchi kalit javob bermasa (pul tugadi, limit, server band) — bot shu tartibda keyingisiga o'tadi va "
@@ -142,10 +151,14 @@ def status_text(data: dict) -> str:
         "/ai_kalit sinov — to'liq tekshiruv: matn, internet qidiruvi, vosita, PDF",
     ]
     if data["backups"]:
+        kinds = [kind for kind in ("openai", "gemini") if any(row["kind"] == kind for row in data["providers"])]
         lines += [
             "/ai_kalit ochir 2 — 2-kalitni olib tashlash",
-            "/ai_kalit asosiy 2 — 2-kalitni birinchi qilish (/ai_kalit asosiy 1 — qaytarish)",
+            "/ai_kalit asosiy 2 — 2-kalitni birinchi qilish (Claude zaxirada qoladi; /ai_kalit asosiy — qaytarish)",
         ]
+        if kinds:
+            lines.append(" · ".join(f"/ai_kalit {kind}" for kind in kinds)
+                         + " — faqat shu AI javob bersin (Claude to'xtaydi) · /ai_kalit claude — Claude'ga qaytish")
     return "\n".join(lines)
 
 
@@ -244,6 +257,7 @@ async def prefer(ctx: "AppContext", ref: str | None) -> Outcome:
     if provider is None:
         return Outcome(False, "Bunday kalit yo'q — /ai_kalit ro'yxatidagi raqamni yozing.")
     chain.set_prefer(None if provider.main else provider.id)
+    await ctx.db.delete_config(CONFIG_MAIN_OFF)  # «birinchi» — Claude zaxirada qoladi (v1.26 rejimidan farqi)
     if chain.prefer:
         await ctx.db.set_config(CONFIG_PREFER, chain.prefer)
         return Outcome(True, f"⭐️ Endi birinchi bo'lib <b>{esc(provider.title)}</b> ishlatiladi; u javob bermasa — "
@@ -253,10 +267,39 @@ async def prefer(ctx: "AppContext", ref: str | None) -> Outcome:
 
 
 async def restore_prefer(ctx: "AppContext") -> None:
-    """Ishga tushganda: egasi tanlagan «birinchi» kalit (agar hali bor bo'lsa)."""
+    """Ishga tushganda: egasi tanlagan «birinchi» kalit (agar hali bor bo'lsa) va Claude o'chirilganmi (v1.26)."""
     chosen = await ctx.db.get_config(CONFIG_PREFER)
     if chosen:
-        ctx.claude.chain.set_prefer(chosen)
+        ctx.claude.chain.set_prefer(chosen, main_off=await ctx.db.get_config(CONFIG_MAIN_OFF) == "1")
+
+
+async def use(ctx: "AppContext", ref: str) -> Outcome:
+    """v1.26: qaysi AI javob beradi. ref — «openai» / «gemini» (shu turdagi birinchi zaxira kalit) yoki kalit belgisi:
+    shu kalit ishlaydi, asosiy Claude umuman chaqirilmaydi; «claude» / «main» / bo'sh — standart tartib."""
+    chain = ctx.claude.chain
+    ref = (ref or "").strip().lower() if (ref or "").strip().lower() in USE_WORDS else (ref or "").strip()
+    if ref in ("", "claude", "main"):
+        chain.set_prefer(None)
+        chain.main.down_until, chain.main.down_kind = 0.0, ""  # darhol qayta sinalsin
+        await ctx.db.delete_config(CONFIG_PREFER)
+        await ctx.db.delete_config(CONFIG_MAIN_OFF)
+        return Outcome(True, "✅ Endi yana <b>Claude (asosiy)</b> javob beradi; zaxira kalitlar faqat u ishlamaganda. "
+                             "Claude'da hali pul bo'lmasa — bot o'zi zaxiraga o'tadi.")
+    if ref in USE_WORDS:
+        provider = next((p for p in chain.order() if p.kind == ref and not p.main), None)
+        if provider is None:
+            return Outcome(False, f"{KIND_TITLES[ref]} kaliti yo'q — avval qo'shing: kalitni shu chatga yuboring "
+                                  f"yoki /ai_kalit {ref} KALIT")
+    else:
+        provider = chain.get(ref)
+        if provider is None or provider.main:
+            return Outcome(False, "Bunday zaxira kalit yo'q — /ai_kalit ro'yxatini qayta oching.")
+    chain.set_prefer(provider.id, main_off=True)
+    provider.down_until, provider.down_kind = 0.0, ""  # tanlangani «dam olish»ni kutmasin
+    await ctx.db.set_config(CONFIG_PREFER, provider.id)
+    await ctx.db.set_config(CONFIG_MAIN_OFF, "1")
+    return Outcome(True, f"✅ Endi savollarga, hisobot va tahlillarga <b>{esc(provider.title)}</b> javob beradi.\n"
+                         "Asosiy Claude ishlatilmaydi va tekshirilmaydi — kreditni to'ldirgach: /ai_kalit claude")
 
 
 def recheck(ctx: "AppContext") -> Outcome:
